@@ -1,0 +1,27 @@
+name: Production AppGallery smoke
+on:
+  push:
+    branches: [master]
+    paths: ['.github/workflows/production-smoke.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - name: Verify public frontend and CORS
+        run: |
+          curl -fsS https://basil-as.github.io/appgallery-downloader/ | grep -q 'AppGallery APK Downloader'
+          curl -fsS -D /tmp/headers -o /tmp/health -H 'Origin: https://basil-as.github.io' https://appgallery-downloader.basil-as.workers.dev/api/health
+          cat /tmp/health
+          grep -i '^access-control-allow-origin: https://basil-as.github.io' /tmp/headers
+      - name: Verify real APK delivery through Worker
+        run: npm run smoke
+        env:
+          PACKAGE: com.huawei.smarthome
