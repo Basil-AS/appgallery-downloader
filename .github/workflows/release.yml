@@ -1,0 +1,73 @@
+name: Release AppGallery
+on:
+  push:
+    branches: [master]
+    paths: ['package.json', '.github/workflows/release.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: appgallery-release
+  cancel-in-progress: false
+jobs:
+  acceptance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - run: npm test && npm run build
+      - name: Public deployment acceptance
+        run: |
+          set -eu
+          curl -fsS --retry 3 https://basil-as.github.io/appgallery-downloader/ -o /tmp/pages.html
+          curl -fsS --retry 3 https://appgallery-downloader.basil-as.workers.dev/ -o /tmp/worker.html
+          grep -q 'AppGallery APK Downloader' /tmp/pages.html
+          grep -q 'AppGallery APK Downloader' /tmp/worker.html
+          npm run smoke
+          npm run check:family -- --remote
+      - name: Full original APK integrity through production Worker
+        run: |
+          set -eu
+          sdk="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          signer="$(find "$sdk/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
+          test -n "$signer"
+          ANDROID_BUILD_TOOLS="$(dirname "$signer")" APPGALLERY_API=https://appgallery-downloader.basil-as.workers.dev node scripts/verify-live-apk.mjs
+      - name: Build distribution
+        run: |
+          (cd dist && zip -qr ../appgallery-downloader-web.zip .)
+          sha256sum appgallery-downloader-web.zip > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web-distribution
+          path: |
+            appgallery-downloader-web.zip
+            SHA256SUMS
+  publish:
+    needs: acceptance
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          name: web-distribution
+      - name: Publish versioned release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          tag="v$(node -p "require('./package.json').version")"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Release already exists: $tag"
+            exit 0
+          fi
+          flags=()
+          case "$tag" in *-*) flags+=(--prerelease);; esac
+          gh release create "$tag" "${flags[@]}" --target "$GITHUB_SHA" --title "AppGallery Downloader $tag" --notes "Public GitHub Pages and Cloudflare Worker; live exact package resolution and full APK integrity verification; shared downloader family v1. APKs are delivered directly from Huawei, not hosted in this release. Storefront availability may vary; split delivery and ABI selection are not supported." appgallery-downloader-web.zip SHA256SUMS

@@ -14,7 +14,7 @@
 
 ## GitHub Pages
 
-Откройте [Settings → Pages](https://github.com/Basil-AS/appgallery-downloader/settings/pages), выберите **Deploy from a branch**, ветка **master**, каталог **/(root)**, нажмите **Save**. Встроенный статический frontend не требует отдельной сборки GitHub Pages. Публикация: https://basil-as.github.io/appgallery-downloader/. Пока Worker не развёрнут, сайт показывает недоступность backend, а не имитирует поиск.
+Откройте [Settings → Pages](https://github.com/Basil-AS/appgallery-downloader/settings/pages), выберите **Deploy from a branch**, ветка **master**, каталог **/(root)**, нажмите **Save**. Встроенный статический frontend не требует отдельной сборки GitHub Pages. Публикация: https://basil-as.github.io/appgallery-downloader/. Публичный Worker развёрнут и связан с GitHub через Cloudflare Builds; при недоступности backend сайт показывает реальную ошибку.
 
 ## Архитектура
 
@@ -42,7 +42,7 @@ npm run deploy
 
 Cloudflare Dashboard → Workers & Pages → Create → Import a repository, Basil-AS/appgallery-downloader, branch master, Build command npm run build, Deploy command npx wrangler deploy. Конфигурация wrangler.jsonc включена. Аккаунт, OAuth-токены Huawei и secrets для реализованного клиентского протокола не нужны по публичному описанию, но это необходимо подтвердить live smoke. При необходимости дополнительных credentials хранить их исключительно как Worker secrets. Для публичного инстанса настройте Cloudflare Rate Limiting/WAF; код также поддерживает опциональный binding API_RATE_LIMITER.
 
-Ожидаемый адрес (если используется тот же workers.dev subdomain): https://appgallery-downloader.basil-as.workers.dev. Если он иной, измените константы WORKER_ORIGIN в api-patch.js и DEFAULT_API в scripts/client.mjs. Локальный Worker: npm run dev.
+Публичный адрес: https://appgallery-downloader.basil-as.workers.dev. Cloudflare Builds запускает npm test && npm run build, затем npx wrangler deploy при push в master. Если он иной, измените константы WORKER_ORIGIN в api-patch.js и DEFAULT_API в scripts/client.mjs. Локальный Worker: npm run dev.
 
 ## API для интеграций
 
@@ -87,4 +87,7 @@ MIT. Не связан с Huawei. Протокол внутреннего кли
 - [Live protocol smoke](https://github.com/Basil-AS/appgallery-downloader/actions/runs/46978338946): AI Life / com.huawei.smarthome, C10406921, 17.0.4.316, storefront US, APK ZIP prefix confirmed for name search and cold exact package lookup.
 - [Verify web app](https://github.com/Basil-AS/appgallery-downloader/actions/runs/46978338818): 16/16 tests and build passed.
 - Full APK integrity smoke is available in Actions (one full APK download to a temporary directory; package/version, size, ZIP integrity and signing structure checked, no APK uploaded). A cryptographically valid signature is not by itself proof of a known publisher certificate.
-- Public Worker deployment remains a separate acceptance check.
+- [Full APK integrity](https://github.com/Basil-AS/appgallery-downloader/actions/runs/46978512573): full 214436444-byte original APK, matching Android manifest package/version/code, ZIP CRC and cryptographically valid signing structure.
+- [Production AppGallery smoke](https://github.com/Basil-AS/appgallery-downloader/actions/runs/46982818203): public GitHub Pages, allowed CORS and real Worker delivery verified.
+- Cloudflare Builds is linked to master; the first repository build deployed all static assets and backend successfully.
+- Regional availability and package search depend on Huawei; this does not establish support for all storefronts or all apps.

@@ -16,6 +16,6 @@
     "check:family": "node scripts/check-family.mjs"
   },
   "devDependencies": {
-    "wrangler": "^4.127.1"
+    "wrangler": "4.127.1"
   }
 }

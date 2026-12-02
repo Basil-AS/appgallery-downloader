@@ -15,13 +15,25 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: 24
-      - name: Verify public frontend and CORS
+      - name: Verify both public frontends and CORS
         run: |
-          curl -fsS https://basil-as.github.io/appgallery-downloader/ | grep -q 'AppGallery APK Downloader'
+          set -eu
+          curl -fsS --retry 3 https://basil-as.github.io/appgallery-downloader/ -o /tmp/pages.html
+          curl -fsS --retry 3 https://appgallery-downloader.basil-as.workers.dev/ -o /tmp/worker.html
+          for file in /tmp/pages.html /tmp/worker.html; do
+            grep -q 'AppGallery APK Downloader' "$file"
+            grep -q 'https://basil-as.github.io/rustore-downloader/' "$file"
+            grep -q 'https://basil-as.github.io/google-play-downloader/' "$file"
+          done
           curl -fsS -D /tmp/headers -o /tmp/health -H 'Origin: https://basil-as.github.io' https://appgallery-downloader.basil-as.workers.dev/api/health
           cat /tmp/health
           grep -i '^access-control-allow-origin: https://basil-as.github.io' /tmp/headers
+          test "$(curl -sS -o /dev/null -w '%{http_code}' -H 'Origin: https://example.invalid' https://appgallery-downloader.basil-as.workers.dev/api/health)" = 403
+          curl -fsS https://appgallery-downloader.basil-as.workers.dev/js/main.js -o /tmp/main.js
+          grep -q 'api.health' /tmp/main.js
       - name: Verify real APK delivery through Worker
         run: npm run smoke
         env:
           PACKAGE: com.huawei.smarthome
+      - name: Verify common files in all three default branches
+        run: npm run check:family -- --remote
