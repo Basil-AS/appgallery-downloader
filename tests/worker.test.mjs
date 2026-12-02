@@ -94,3 +94,22 @@ test("APK smoke checks actual bytes and rejects HTML",async()=>{
     assert.equal(await zipPrefix(new Response("<html>error</html>")),false);
     assert.equal(await zipPrefix(new Response(new Uint8Array([0x50,0x4b]))),false);
 });
+
+test("package lookup follows same-host intermediate redirect, verifies trusted destination", async () => {
+    const calls=[];
+    const client=createClient(async(url,init)=>{
+        calls.push(String(url)); assert.equal(init.redirect,"manual");
+        if(calls.length===1)return new Response(null,{status:302,headers:{Location:"/appDetail/intermediate"}});
+        return new Response(`<input type="hidden" value="https://appgallery.huawei.com/app/${id}?pkgName=${pkg}" id="redirectUrl">`);
+    });
+    assert.equal(await client.lookupPackage(pkg),id);
+    assert.equal(calls.length,2);
+    assert.equal(new URL(calls[0]).searchParams.get("callType"),"AGDLINK");
+    let count=0;
+    const unsafe=createClient(async()=>{count++;return new Response(null,{status:302,headers:{Location:"https://evil.example/app/C1"}})});
+    assert.equal(await unsafe.lookupPackage(pkg),null);assert.equal(count,1);
+});
+test("search maps actual Huawei summary field names",()=>{
+    const r=parseSearch({layoutData:[{dataList:[{appid:id,name:"AI Life",package:pkg,appVersionName:"17.0.4.316",intro:"Public description"}]}]});
+    assert.equal(r[0].versionName,"17.0.4.316");assert.equal(r[0].description,"Public description");
+});

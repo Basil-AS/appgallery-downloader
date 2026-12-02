@@ -29,10 +29,10 @@ function normalizeApp(raw, id = "") {
     return {
         store: "appgallery", appId, packageName: PACKAGE_RE.test(pkg) ? pkg : null,
         name: text(raw?.name) || pkg || appId,
-        developer: text(raw?.developer) || null, versionName: text(raw?.versionName) || null,
+        developer: text(raw?.developer) || null, versionName: text(raw?.versionName ?? raw?.appVersionName) || null,
         versionCode: integer(raw?.versionCode), size: integer(raw?.size ?? raw?.fileSize),
         minSdk: integer(raw?.minSdkVersion), releaseDate: text(raw?.releaseDate) || null,
-        iconUrl: imageUrl(raw?.icon ?? raw?.iconUrl), description: text(raw?.description) || null,
+        iconUrl: imageUrl(raw?.icoUri ?? raw?.icon ?? raw?.iconUrl), description: text(raw?.description ?? raw?.briefDescription ?? raw?.intro) || null,
         storeUrl: storeUrl(appId)
     };
 }
@@ -124,24 +124,47 @@ export function createClient(fetcher = fetch) {
         return { ...parseDetails(raw, id), storefront };
     }
     async function lookupPackage(pkg) {
+        const hosts = new Set(["appgallery.huawei.com", "appgallery.cloud.huawei.com", "appgallery.huawei.ru"]);
         const target = new URL("https://appgallery.cloud.huawei.com/appDetail");
         target.searchParams.set("pkgName", pkg);
-        let response;
-        try { response = await fetcher(target, { redirect: "manual", signal: AbortSignal.timeout(10000), headers: { Accept: "text/html" } }); }
-        catch { return null; }
-        let source = response.headers.get("location") || "";
-        if (response.ok) {
+        target.searchParams.set("detailType", "0");
+        target.searchParams.set("callType", "AGDLINK");
+        const safe = u => u.protocol === "https:" && !u.username && !u.password && !u.port && hosts.has(u.hostname);
+        function parseLink(source, base) {
+            try {
+                const u = new URL(source.replaceAll("&amp;", "&"), base);
+                if (!safe(u)) return null;
+                const route = u.hash.startsWith("#/") ? u.hash.slice(1).split("?")[0] : u.pathname;
+                const id = route.match(/^\/(?:app|appdl|outGoingApp|marketshare\/app)\/(C\d{1,20})\/?$/i)?.[1];
+                return id?.toUpperCase() ?? null;
+            } catch { return null; }
+        }
+        let current = target;
+        const seen = new Set();
+        for (let hop=0; hop<5; hop++) {
+            if (!safe(current) || seen.has(current.href)) return null;
+            seen.add(current.href);
+            let response;
+            try { response = await fetcher(current, { redirect: "manual", signal: AbortSignal.timeout(8000), headers: { Accept: "text/html" } }); }
+            catch { return null; }
+            if ([301,302,303,307,308].includes(response.status)) {
+                const location = response.headers.get("location");
+                await response.body?.cancel();
+                if (!location) return null;
+                const id = parseLink(location, current);
+                if (id) return id;
+                try { current = new URL(location, current); } catch { return null; }
+                continue;
+            }
+            if (!response.ok) { await response.body?.cancel(); return null; }
             try {
                 const html = await boundedText(response, 256 * 1024);
                 const tag = html.match(/<input\b[^>]*\bid\s*=\s*["']redirectUrl["'][^>]*>/i)?.[0] || "";
-                source = tag.match(/\bvalue\s*=\s*["']([^"']+)["']/i)?.[1] || "";
+                const source = tag.match(/\bvalue\s*=\s*["']([^"']+)["']/i)?.[1] || "";
+                return source ? parseLink(source, current) : null;
             } catch { return null; }
-        } else await response.body?.cancel();
-        try {
-            const u = new URL(source.replaceAll("&amp;", "&"), target);
-            if (u.protocol !== "https:" || u.username || u.password || u.port || !["appgallery.huawei.com", "appgallery.cloud.huawei.com", "appgallery.huawei.ru"].includes(u.hostname)) return null;
-            return (u.hash || u.pathname).match(/(?:^|\/)app\/(C\d{1,20})(?:[/?#]|$)/i)?.[1]?.toUpperCase() ?? null;
-        } catch { return null; }
+        }
+        return null;
     }
     return { search, details, lookupPackage };
 }

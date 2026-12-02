@@ -19,7 +19,11 @@ export async function apiRequest(base, path, params = {}) {
 }
 export async function fetchApk(url, range) {
     for (let i=0;i<5;i++) {
-        if (!isTrustedApkUrl(url)) throw new Error("Untrusted APK URL or redirect");
+        if (!isTrustedApkUrl(url)) {
+            let info = "invalid URL";
+            try { const u=new URL(url); info=`${u.protocol}//${u.hostname} (port=${u.port || "default"}, apkPath=${/\.apk$/i.test(u.pathname)})`; } catch {}
+            throw new Error("Untrusted APK URL or redirect: "+info);
+        }
         const response = await fetch(url,{headers:range?{Range:range}:{},redirect:"manual",signal:AbortSignal.timeout(range?30000:900000)});
         if ([301,302,303,307,308].includes(response.status)) {
             const loc=response.headers.get("location"); await response.body?.cancel(); if(!loc) throw new Error("Redirect without location"); url=new URL(loc,url).href; continue;
