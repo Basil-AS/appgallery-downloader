@@ -12,8 +12,8 @@ export function setup(dom) {
             if (!current(task)) return;
             if (app.packageName && data.app.packageName !== app.packageName) throw new Error("PACKAGE_MISMATCH: магазин вернул другой пакет");
             renderDetails(dom.details, data.app);
-            const button = document.createElement("button"); button.type = "button"; button.className = "primary-action"; button.textContent = "Получить APK"; button.disabled = !data.downloadAvailable;
-            dom.details.append(button);
+            const button = document.createElement("button"); button.type = "button"; button.className = "button primary"; button.textContent = "Получить APK"; button.disabled = !data.downloadAvailable;
+            const controls = document.createElement("div"); controls.className = "family-app-buttons"; controls.append(button); dom.details.append(controls);
             if (!data.downloadAvailable) dom.delivery.textContent = "APK с подтверждённой версией недоступен в текущем storefront.";
             button.addEventListener("click", async () => {
                 const resolve = begin(); button.disabled = true; dom.delivery.textContent = "Получение ссылки…";
@@ -34,6 +34,6 @@ export function setup(dom) {
         } catch (error) { if (current(task)) dom.status.textContent = error.message; }
     }
     dom.form.addEventListener("submit", event => { event.preventDefault(); void search(); });
-    dom.clear.addEventListener("click", () => { begin(); dom.input.value = ""; dom.results.replaceChildren(); dom.details.hidden = true; dom.delivery.replaceChildren(); dom.status.textContent = ""; dom.input.focus(); });
+    dom.clear.addEventListener("click", () => { begin(); dom.input.value = ""; dom.results.replaceChildren(); const empty = document.createElement("div"); empty.className = "empty-state"; empty.textContent = "Введите название, package name или ссылку AppGallery."; dom.results.append(empty); dom.details.hidden = true; dom.delivery.replaceChildren(); dom.status.textContent = ""; dom.input.focus(); });
     for (const chip of document.querySelectorAll("[data-example]")) chip.addEventListener("click", () => { dom.input.value = chip.dataset.example; void search(); });
 }

@@ -1,26 +1,13 @@
-import { formatBytes } from "./common.js";
-const make = (tag, text, className) => { const el = document.createElement(tag); if (text != null) el.textContent = text; if (className) el.className = className; return el; };
-export function renderResults(container, apps, select) {
-    container.replaceChildren();
-    if (!apps.length) { container.append(make("p", "Ничего не найдено в текущей выдаче.", "muted")); return; }
-    for (const app of apps) {
-        const button = make("button", null, "result"); button.type = "button";
-        const name = make("strong", app.name); const pkg = make("span", app.packageName || app.appId, "muted");
-        button.append(name, pkg); button.addEventListener("click", () => select(app)); container.append(button);
-    }
+import { formatBytes } from "./family.js";
+const el=(tag,txt,cls)=>{const e=document.createElement(tag);if(txt!=null)e.textContent=txt;if(cls)e.className=cls;return e};
+function safeUrl(s){try{const u=new URL(s);return u.protocol==="https:"&&!u.username&&!u.password?u.href:null}catch{return null}}
+function icon(app){const url=safeUrl(app.iconUrl||app.icon);if(!url)return el("div","APK","app-icon app-icon-placeholder");const i=el("img",null,"app-icon");i.src=url;i.alt="";i.loading="lazy";i.referrerPolicy="no-referrer";i.addEventListener("error",()=>i.replaceWith(el("div","APK","app-icon app-icon-placeholder")));return i}
+function copy(txt){const b=el("button",txt,"package-copy");b.type="button";b.title="Скопировать package name";b.addEventListener("click",async()=>{try{await navigator.clipboard.writeText(txt);b.textContent="Скопировано";setTimeout(()=>b.textContent=txt,1000)}catch{window.prompt("Скопируйте package name",txt)}});return b}
+function href(txt,url,cls){const u=safeUrl(url);if(!u)return null;const a=el("a",txt,cls);a.href=u;a.target="_blank";a.rel="noopener noreferrer";return a}
+function cardHead(app){const h=el("div",null,"app-card-head"),t=el("div",null,"app-title-wrap");t.append(el("h3",app.name||app.packageName||app.appId),copy(app.packageName||app.appId));if(app.developer)t.append(el("p",app.developer,"developer"));h.append(icon(app),t);return h}
+export function renderResults(container,apps,select){
+  container.replaceChildren();if(!apps.length){const empty=el("div",null,"empty-state");empty.append(el("h3","Ничего не найдено"),el("p","Попробуйте другое название или точный package name."));container.append(empty);return}
+  for(const app of apps){const c=el("article",null,"app-card");c.dataset.package=app.packageName||"";c.append(cardHead(app));if(app.description)c.append(el("p",app.description,"app-description"));const meta=el("dl",null,"app-meta");for(const [k,v] of [["Версия",app.versionName||"—"],["Размер",formatBytes(app.size)],["ID",app.appId],["Android",app.minSdk||"—"]]){const field=el("div");field.append(el("dt",k),el("dd",v));meta.append(field)}c.append(meta);const actions=el("div",null,"app-actions"),b=el("button","Выбрать","download-btn");b.type="button";b.addEventListener("click",()=>select(app));actions.append(b);const a=href("AppGallery ↗","https://appgallery.huawei.com/app/"+encodeURIComponent(app.appId),"text-action");if(a)actions.append(a);c.append(actions);container.append(c)}
 }
-export function renderDetails(container, app) {
-    container.replaceChildren(make("h2", app.name), make("p", app.packageName || app.appId, "muted"));
-    const dl = make("dl");
-    for (const [label, value] of [["AppGallery ID", app.appId], ["Версия", app.versionName], ["Код версии", app.versionCode], ["Размер", formatBytes(app.size)], ["Разработчик", app.developer], ["Дата обновления", app.releaseDate]]) dl.append(make("dt", label), make("dd", value ?? "—"));
-    container.append(dl);
-    if (app.description) container.append(make("p", app.description));
-    const a = make("a", "Открыть в AppGallery ↗", "secondary-action"); a.href = `https://appgallery.huawei.com/app/${app.appId}`; a.target = "_blank"; a.rel = "noopener noreferrer"; container.append(a);
-}
-export function renderDelivery(container, result) {
-    container.replaceChildren(make("h3", "Оригинальный APK"));
-    for (const file of result.delivery.files) {
-        const link = make("a", `Скачать ${file.name}`, "primary-action"); link.href = file.url; link.rel = "noopener noreferrer"; link.referrerPolicy = "no-referrer"; container.append(link);
-    }
-    container.append(make("p", "Временная ссылка CDN Huawei. ABI и подпись не проверены; при истечении ссылки повторите получение.", "muted"));
-}
+export function renderDetails(container,app){container.replaceChildren();const h=el("div",null,"family-app-header"),t=el("div");t.append(el("h2",app.name||app.packageName),copy(app.packageName||app.appId));h.append(icon(app),t);container.append(h);const dl=el("dl",null,"family-details-grid");for(const [k,v] of [["ID",app.appId],["Разработчик",app.developer],["Версия",app.versionName],["Version code",app.versionCode],["Размер",formatBytes(app.size)],["Android API",app.minSdk],["Обновлено",app.releaseDate]]){dl.append(el("dt",k),el("dd",v??"—"))}container.append(dl);if(app.description){const d=el("details",null,"delivery-contents");d.append(el("summary","Описание"),el("p",app.description,"family-app-description"));container.append(d)}const a=href("AppGallery ↗","https://appgallery.huawei.com/app/"+encodeURIComponent(app.appId),"button ghost");if(a)container.append(a)}
+export function renderDelivery(container,result){container.replaceChildren(el("h2","Файлы"));const d=result.delivery;container.append(el("p","Версия: "+(result.app?.versionName||"—")+" · Регион: "+(result.storefront||"—"),"muted"));for(const f of d.files){const row=el("div",null,"family-delivery-file"),left=el("span");left.append(el("strong",f.name),el("span"," · "+formatBytes(f.size),"muted"));row.append(left);const a=href("Скачать APK",f.url,"button primary");if(a)row.append(a);container.append(row)}container.append(el("p","Ссылки временные. ABI и подпись браузером не проверяются.","muted"))}
