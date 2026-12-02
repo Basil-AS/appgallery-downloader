@@ -91,3 +91,25 @@ MIT. Не связан с Huawei. Протокол внутреннего кли
 - [Production AppGallery smoke](https://github.com/Basil-AS/appgallery-downloader/actions/runs/46982818203): public GitHub Pages, allowed CORS and real Worker delivery verified.
 - Cloudflare Builds is linked to master; the first repository build deployed all static assets and backend successfully.
 - Regional availability and package search depend on Huawei; this does not establish support for all storefronts or all apps.
+
+
+## Downloader Family 2.0 — API и пакетная загрузка
+
+В веб-интерфейсе нажмите **API и скрипты**. Вкладка API содержит реальные маршруты этого магазина, примеры curl и ограничения протокола. Вкладка «Пакетная загрузка» даёт самостоятельный файл [download.mjs](https://basil-as.github.io/appgallery-downloader/download.mjs) с общим CLI для всех трёх магазинов.
+
+Требуются Node.js 22+ и `zip` / `unzip`; установка npm-пакетов не нужна. Файл Google Play включает собственный проверенный браузерный протокол проекта, а не обращается к произвольному стороннему прокси.
+
+```bash
+node download.mjs com.huawei.smarthome --output ./apk
+node download.mjs --file packages.txt --output ./apk
+node download.mjs --failed --output ./apk
+node download.mjs search "example"
+node download.mjs details com.huawei.smarthome
+node download.mjs resolve com.huawei.smarthome
+node download.mjs --help
+```
+
+Список: по одному package name на строку или через пробел, запятую, точку с запятой; комментарии начинаются с `#`. CLI сохраняет APK в `apk/<package>/<version>[-code]/`, поддерживает повторные попытки, подтверждённое возобновление, контроль размера и ZIP, SHA-256 результата, а для split-доставки — APKS с оригинальными файлами. `failed.txt` позволяет продолжить после ошибки или прерывания. `delivery.json` не содержит временных URL, cookies или токенов. Проверка целостности ZIP/хеша не заменяет сверку сертификата издателя. Команда `resolve` явно возвращает временные ссылки: не публикуйте их.
+
+
+Сборка standalone CLI: `node scripts/build-cli.mjs`, контроль актуальности: `node scripts/build-cli.mjs --check`. Общая оболочка и ядро CLI синхронизируются побайтово через `npm run check:family -- --remote`. Browser and CLI regression проверяет desktop/mobile, UI, скачивание скрипта, реальный API и APK. Полную загрузку можно запустить вручную с параметром full.
