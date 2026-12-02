@@ -10,7 +10,7 @@
 - Точное совпадение пакета подтверждается через карточку. Префикс ограничен кандидатами поиска, не перечисляет каталог.
 - Метаданные и исходная CDN-ссылка при наличии APK и подтверждённого имени версии; прямое скачивание без хранения файла в Worker.
 - Клиентская сессия Huawei, автоматический storefront от сервера, обновление сессии после отказа, строгий список API/доменов, CORS и ограничение ответа.
-- CLI работает напрямую через Huawei или через Worker. Не поддерживаются HAP, RPK, split/APKS, старые версии, принудительный регион или выбор ABI. APK подпись проверяется отдельно.
+- CLI работает напрямую через Huawei или через Worker. Не поддерживаются HAP, RPK, split/APKS, старые версии и выбор ABI. Можно выбрать региональный сервер; страна каталога определяется Huawei. APK подпись проверяется отдельно.
 
 ## GitHub Pages
 
@@ -122,3 +122,5 @@ API `search`, `details`, `resolve` принимает `region=auto|eu|ru|cn|asia
 node scripts/appgallery-download.mjs search 'AI Life' --region cn --direct
 node scripts/appgallery-download.mjs resolve com.huawei.smarthome --region ru
 ```
+
+Для общего standalone CLI: `node download.mjs com.huawei.smarthome --region cn --output ./apk`. Допустимы `auto`, `eu`, `ru`, `cn`, `asia`. В `delivery.json` сохраняются запрошенный сервер, фактический сервер и storefront. При повторном запуске с `--failed` указывайте тот же `--region`.
