@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AppGallery APK Downloader</title>
+  <meta name="description" content="Поиск приложений Huawei AppGallery и оригинальные ссылки на APK.">
+  <meta name="theme-color" content="#b51e39">
+  <link rel="canonical" href="https://basil-as.github.io/appgallery-downloader/">
+  <link rel="stylesheet" href="css/base.css"><link rel="stylesheet" href="css/components.css">
+</head>
+<body>
+  <header class="hero"><div class="hero-inner"><p class="eyebrow">HUAWEI APPGALLERY · APK</p><h1>AppGallery APK Downloader</h1><p class="hero-description">Поиск по названию, package name, префиксу или ссылке AppGallery. Получение оригинального APK с CDN Huawei, без сторонних APK-зеркал.</p><nav class="hero-actions" aria-label="Другие загрузчики"><a class="primary-action" href="#search">Найти приложение</a><a class="secondary-action" href="https://github.com/Basil-AS/appgallery-downloader">GitHub ↗</a><a class="secondary-action" href="https://basil-as.github.io/rustore-downloader/">RuStore Downloader ↗</a><a class="secondary-action" href="https://basil-as.github.io/google-play-downloader/">Google Play Downloader ↗</a></nav></div></header>
+  <main class="page-shell"><section id="search" class="card"><div class="section-heading"><h2>Поиск приложения</h2><p id="apiStatus" role="status">Проверка Worker…</p></div><form id="searchForm"><label for="searchInput">Название, package name, AppGallery ID или ссылка</label><div class="search-row"><input id="searchInput" required maxlength="300" type="search" autocomplete="off" placeholder="com.huawei.smarthome"><button class="primary-action" type="submit">Найти</button><button class="secondary-action" id="clearSearch" type="button">Очистить</button></div></form><div class="examples"><button type="button" class="example-chip" data-example="com.huawei.smarthome">Точный пакет</button><button type="button" class="example-chip" data-example="AI Life">Название</button><button type="button" class="example-chip" data-example="com.huawei.">Префикс</button></div><p class="muted">Префикс фильтрует доступных кандидатов, а не весь каталог. Регион определяется сервером Huawei.</p><p id="searchStatus" role="status"></p><div id="searchResults" class="results"></div></section><section id="appCard" class="card" hidden></section><section id="delivery" class="card delivery" aria-live="polite"></section></main>
+  <footer class="site-footer"><p>Неофициальный инструмент, не связан с Huawei. Только Android APK; HarmonyOS HAP и split delivery не поддерживаются.</p><nav aria-label="Проекты"><a href="https://github.com/Basil-AS/appgallery-downloader">GitHub</a> · <a href="https://github.com/Basil-AS/appgallery-downloader/issues">Сообщить о проблеме</a> · <a href="https://basil-as.github.io/rustore-downloader/">RuStore Downloader</a> · <a href="https://basil-as.github.io/google-play-downloader/">Google Play Downloader</a></nav></footer>
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>

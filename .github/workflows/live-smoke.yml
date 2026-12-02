@@ -1,0 +1,27 @@
+name: Live AppGallery Worker smoke
+on:
+  workflow_dispatch:
+    inputs:
+      api:
+        description: Worker HTTPS origin
+        required: true
+        default: https://appgallery-downloader.basil-as.workers.dev
+      package:
+        description: Known public package name
+        required: true
+        default: com.huawei.smarthome
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - run: npm run smoke
+        env:
+          APPGALLERY_API: ${{ inputs.api }}
+          PACKAGE: ${{ inputs.package }}

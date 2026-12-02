@@ -1,0 +1,147 @@
+import { APP_ID_RE, PACKAGE_RE, storeUrl } from "../js/common.js";
+
+// Independent client implementation; public protocol reference in NOTICE.
+const API_PATH = "/hwmarket/api/clientApi";
+const HOSTS = Object.freeze({ EU: "store-dre.hispace.dbankcloud.com", RU: "store-drru.hispace.dbankcloud.ru", CN: "store-drcn.hispace.dbankcloud.com", ASIA: "store-dra.hispace.dbankcloud.com" });
+const ASIA_ZONES = new Set("AE AF AG AI AM AO AQ AR AS AW AZ BB BD BF BH BI BJ BL BM BN BO BR BS BT BV BW BZ CC CD CF CG CI CK CL CM CO CR CU CV CX DJ DM DO DZ EC EG EH ER ET FJ FK FM GA GD GE GF GH GI GL GM GN GP GQ GS GT GU GW GY HK HM HN HT ID IO IQ IR JM JO JP KE KG KH KI KM KN KP KR KW KY KZ LA LB LC LK LR LS LY MA MG MH ML MM MN MO MP MQ MR MS MU MV MW MX MY MZ NA NC NF NG NI NP NR NU OM PA PE PF PG PH PK PN PR PS PW PY QA RE RW SA SB SC SD SG SH SL SN SO SR SS ST SV SZ TC TD TF TG TH TJ TK TL TM TN TO TT TV TW TZ UG UY UZ VE VG VI VN VU WF WS YE YT ZA ZM ZW".split(" "));
+const CLIENT = { version: "16.5.1", versionCode: "160501301", userAgent: "HiSpace##16.5.1.301##google##Pixel 8 Pro" };
+const TTL = 60 * 60 * 1000;
+export class ApiError extends Error {
+    constructor(code, message, status = 502) { super(message); this.code = code; this.status = status; }
+}
+const text = value => typeof value === "string" || typeof value === "number" ? String(value).trim() : "";
+const integer = value => /^(0|[1-9]\d*)$/.test(text(value)) && Number.isSafeInteger(Number(value)) ? Number(value) : null;
+const zoneHost = zone => zone === "RU" ? HOSTS.RU : zone === "CN" ? HOSTS.CN : ASIA_ZONES.has(zone) ? HOSTS.ASIA : HOSTS.EU;
+export function isTrustedApkUrl(value) {
+    try {
+        const u = new URL(value), host = u.hostname;
+        return u.protocol === "https:" && !u.username && !u.password && !u.port &&
+            ["dbankcloud.com", "dbankcloud.ru", "dbankcloud.cn"].some(s => host === s || host.endsWith(`.${s}`)) && /\.apk$/i.test(u.pathname);
+    } catch { return false; }
+}
+function imageUrl(value) {
+    try { const u = new URL(value); return u.protocol === "https:" && !u.username && !u.password && !u.port && ["dbankcloud.com", "dbankcloud.cn", "dbankcloud.ru", "huawei.com", "huawei.ru"].some(s => u.hostname === s || u.hostname.endsWith(`.${s}`)) ? u.href : null; } catch { return null; }
+}
+function normalizeApp(raw, id = "") {
+    const appId = text(raw?.appid ?? raw?.appId ?? id).toUpperCase();
+    if (!APP_ID_RE.test(appId)) return null;
+    const pkg = text(raw?.package ?? raw?.packageName);
+    return {
+        store: "appgallery", appId, packageName: PACKAGE_RE.test(pkg) ? pkg : null,
+        name: text(raw?.name) || pkg || appId,
+        developer: text(raw?.developer) || null, versionName: text(raw?.versionName) || null,
+        versionCode: integer(raw?.versionCode), size: integer(raw?.size ?? raw?.fileSize),
+        minSdk: integer(raw?.minSdkVersion), releaseDate: text(raw?.releaseDate) || null,
+        iconUrl: imageUrl(raw?.icon ?? raw?.iconUrl), description: text(raw?.description) || null,
+        storeUrl: storeUrl(appId)
+    };
+}
+export function parseSearch(raw) {
+    const result = new Map();
+    if (!Array.isArray(raw?.layoutData)) throw new ApiError("INVALID_RESPONSE", "AppGallery search response has no layoutData");
+    for (const layout of raw.layoutData) {
+        if (!Array.isArray(layout?.dataList)) continue;
+        for (const item of layout.dataList) {
+            const app = normalizeApp(item?.appInfo ?? item);
+            if (app && !result.has(app.appId)) result.set(app.appId, app);
+        }
+    }
+    return [...result.values()];
+}
+export function parseDetails(raw, id) {
+    if (!Array.isArray(raw?.detailInfo)) throw new ApiError("INVALID_RESPONSE", "AppGallery details response has no detailInfo");
+    if (!raw.detailInfo.length) throw new ApiError("NOT_FOUND", "Application not found in current storefront", 404);
+    const candidates = raw.detailInfo.filter(item => item && typeof item === "object" && text(item.appid ?? item.appId ?? id).toUpperCase() === id);
+    if (candidates.length !== 1) throw new ApiError("INVALID_RESPONSE", "AppGallery detail identity is ambiguous");
+    const item = candidates[0], app = normalizeApp(item, id);
+    if (!app || app.appId !== id || !app.packageName) throw new ApiError("INVALID_RESPONSE", "AppGallery did not confirm app identity");
+    const url = text(item.url);
+    return { app, url: isTrustedApkUrl(url) ? url : null };
+}
+function deviceId() { return Array.from(crypto.getRandomValues(new Uint8Array(32)), x => x.toString(16).padStart(2, "0")).join(""); }
+function common(id) { return { ver: "1.1", locale: "en_US", serviceType: "0", ts: String(Date.now()), net: "1", brand: "google", manufacturer: "Google", subBrand: "0", deviceId: id, deviceIdType: "9" }; }
+async function boundedText(response, limit) {
+    if (!response.body) return "";
+    const reader = response.body.getReader(), decoder = new TextDecoder();
+    let size = 0, output = "";
+    try {
+        while (true) {
+            const { done, value } = await reader.read();
+            if (done) return output + decoder.decode();
+            size += value.byteLength;
+            if (size > limit) { await reader.cancel(); throw new ApiError("INVALID_RESPONSE", "Upstream response exceeds limit"); }
+            output += decoder.decode(value, { stream: true });
+        }
+    } finally { reader.releaseLock(); }
+}
+export function createClient(fetcher = fetch) {
+    let session = null, pending = null;
+    async function post(host, fields) {
+        const body = new URLSearchParams(Object.entries(fields).sort(([a],[b]) => a < b ? -1 : a > b ? 1 : 0));
+        let response;
+        try {
+            response = await fetcher(`https://${host}${API_PATH}`, { method: "POST", headers: { "User-Agent": CLIENT.userAgent, Accept: "application/json", "Content-Type": "application/x-www-form-urlencoded" }, body, redirect: "manual", signal: AbortSignal.timeout(15000) });
+        } catch { throw new ApiError("UPSTREAM_UNAVAILABLE", "AppGallery connection failed"); }
+        if (response.status === 429) { await response.body?.cancel(); throw new ApiError("RATE_LIMITED", "AppGallery rate limit", 429); }
+        if (!response.ok) { await response.body?.cancel(); throw new ApiError("UPSTREAM_UNAVAILABLE", `AppGallery HTTP ${response.status}`); }
+        let data;
+        try { data = JSON.parse(await boundedText(response, 2 * 1024 * 1024)); }
+        catch { throw new ApiError("INVALID_RESPONSE", "AppGallery did not return valid bounded JSON"); }
+        if (!data || typeof data !== "object" || Array.isArray(data)) throw new ApiError("INVALID_RESPONSE", "Invalid AppGallery response");
+        return data;
+    }
+    const front = (host, id, needZone) => post(host, { ...common(id), method: "client.front2", version: CLIENT.version, versionCode: CLIENT.versionCode, packageName: "com.huawei.appmarket", zone: "1", phoneType: "Pixel 8 Pro", firmwareVersion: "16", isFirstLaunch: "1", oobe: "0", needServiceZone: String(needZone) });
+    async function establish(forceRegional = false) {
+        const id = deviceId(), probe = await front(HOSTS.EU, id, 1);
+        const zone = text(probe.serviceZone).toUpperCase() || null, host = zoneHost(zone);
+        // Initial discovery can issue a sign. After rejection obtain a fresh sign at the actual regional host.
+        const sign = !forceRegional && text(probe.sign) || text((await front(host, id, 0)).sign);
+        if (!sign) throw new ApiError("SESSION_UNAVAILABLE", "AppGallery did not issue a client session");
+        return { id, host, zone, sign, expires: Date.now() + TTL };
+    }
+    async function ensure(forceRegional = false) {
+        if (session?.expires > Date.now()) return session;
+        if (!pending) pending = establish(forceRegional).then(s => (session = s)).finally(() => { pending = null; });
+        return pending;
+    }
+    async function call(method, params) {
+        let code = "";
+        for (let attempt = 0; attempt < 2; attempt++) {
+            const s = await ensure(attempt > 0);
+            const raw = await post(s.host, { ...common(s.id), method, sign: s.sign, ...params });
+            if (String(raw.rtnCode) === "0") return { raw, storefront: s.zone };
+            code = /^-?\d{1,12}$/.test(text(raw.rtnCode)) ? text(raw.rtnCode) : "unknown";
+            if (session === s) session = null;
+        }
+        throw new ApiError("UPSTREAM_REJECTED", `AppGallery rejected ${method} (rtnCode=${code}) after session refresh`);
+    }
+    async function search(query) {
+        const { raw, storefront } = await call("client.getTabDetail", { uri: `searchApp|${query}`, maxResults: "25", reqPageNum: "1", isSupportPage: "1" });
+        return { apps: parseSearch(raw), storefront };
+    }
+    async function details(id) {
+        const { raw, storefront } = await call("client.appDetailById", { id });
+        return { ...parseDetails(raw, id), storefront };
+    }
+    async function lookupPackage(pkg) {
+        const target = new URL("https://appgallery.cloud.huawei.com/appDetail");
+        target.searchParams.set("pkgName", pkg);
+        let response;
+        try { response = await fetcher(target, { redirect: "manual", signal: AbortSignal.timeout(10000), headers: { Accept: "text/html" } }); }
+        catch { return null; }
+        let source = response.headers.get("location") || "";
+        if (response.ok) {
+            try {
+                const html = await boundedText(response, 256 * 1024);
+                const tag = html.match(/<input\b[^>]*\bid\s*=\s*["']redirectUrl["'][^>]*>/i)?.[0] || "";
+                source = tag.match(/\bvalue\s*=\s*["']([^"']+)["']/i)?.[1] || "";
+            } catch { return null; }
+        } else await response.body?.cancel();
+        try {
+            const u = new URL(source.replaceAll("&amp;", "&"), target);
+            if (u.protocol !== "https:" || u.username || u.password || u.port || !["appgallery.huawei.com", "appgallery.cloud.huawei.com", "appgallery.huawei.ru"].includes(u.hostname)) return null;
+            return (u.hash || u.pathname).match(/(?:^|\/)app\/(C\d{1,20})(?:[/?#]|$)/i)?.[1]?.toUpperCase() ?? null;
+        } catch { return null; }
+    }
+    return { search, details, lookupPackage };
+}

@@ -1,0 +1,30 @@
+name: Live Huawei protocol (no Worker)
+on:
+  push:
+    branches: [master]
+    paths:
+      - 'worker/**'
+      - 'scripts/client.mjs'
+      - 'scripts/live-smoke.mjs'
+      - 'js/common.js'
+      - '.github/workflows/live-protocol.yml'
+  workflow_dispatch:
+    inputs:
+      package:
+        description: Known public package name
+        required: true
+        default: com.huawei.smarthome
+permissions:
+  contents: read
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - run: npm run smoke:direct
+        env:
+          PACKAGE: ${{ inputs.package || 'com.huawei.smarthome' }}

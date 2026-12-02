@@ -1,0 +1,8 @@
+Independent open-source client for Huawei AppGallery. No affiliation with Huawei.
+Protocol reference (method names, request and response fields):
+https://github.com/ImranR98/Obtainium/blob/main/lib/app_sources/huaweiappgallery.dart
+https://github.com/ImranR98/Obtainium/issues/756
+https://developer.huawei.com/consumer/en/doc/appgallery-connect-Guides/agdlink-getlink-manual-0000001117762114/
+This project implements its own JavaScript client; no Dart source is bundled.
+Shared family utilities adapted from the MIT-licensed Basil-AS downloader projects.
+APK files remain subject to their respective publishers' terms and licenses.

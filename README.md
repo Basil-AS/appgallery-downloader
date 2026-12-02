@@ -1,3 +1,83 @@
-# AppGallery Downloader
+# AppGallery APK Downloader
 
-Unofficial open-source Android APK downloader for Huawei AppGallery. Initial implementation in progress.
+Неофициальный открытый инструмент для поиска Android-приложений Huawei AppGallery и получения временных оригинальных ссылок на APK. Версия 0.1.0-alpha.1. Протокол реализован по публичным наблюдениям; реальная выдача APK требует live-проверки. Не зеркало APK и не AppGallery Connect API.
+
+[Веб-интерфейс](https://basil-as.github.io/appgallery-downloader/) · [RuStore Downloader](https://basil-as.github.io/rustore-downloader/) · [Google Play Downloader](https://basil-as.github.io/google-play-downloader/) · [Общий контракт](docs/store-family.md)
+
+## Возможности
+
+- Поиск по названию, точному Android package name, префиксу, C-ID и официальной ссылке.
+- Точное совпадение пакета подтверждается через карточку. Префикс ограничен кандидатами поиска, не перечисляет каталог.
+- Метаданные и исходная CDN-ссылка при наличии APK и подтверждённого имени версии; прямое скачивание без хранения файла в Worker.
+- Клиентская сессия Huawei, автоматический storefront от сервера, обновление сессии после отказа, строгий список API/доменов, CORS и ограничение ответа.
+- CLI работает напрямую через Huawei или через Worker. Не поддерживаются HAP, RPK, split/APKS, старые версии, принудительный регион или выбор ABI. APK подпись проверяется отдельно.
+
+## GitHub Pages
+
+Откройте [Settings → Pages](https://github.com/Basil-AS/appgallery-downloader/settings/pages), выберите **Deploy from a branch**, ветка **master**, каталог **/(root)**, нажмите **Save**. Встроенный статический frontend не требует отдельной сборки GitHub Pages. Публикация: https://basil-as.github.io/appgallery-downloader/. Пока Worker не развёрнут, сайт показывает недоступность backend, а не имитирует поиск.
+
+## Архитектура
+
+```
+GitHub Pages / Worker static assets
+  -> api-patch.js -> Worker /api/v1/*
+  -> AppGallery client.front2 -> regional client API
+  -> client.getTabDetail / client.appDetailById
+  -> original Huawei CDN APK link -> browser or CLI
+```
+
+Структура соответствует другим загрузчикам: index.html, css/, js/{common,render,actions,main}.js, api-patch.js, worker/site-worker.js, scripts/build.mjs, тесты и GitHub Actions. Общие файлы перечислены в [документе семейства](docs/store-family.md).
+
+## Cloudflare Worker
+
+Node.js 22+ (CI Node 24). В каталоге проекта:
+
+```sh
+npm test
+npm run build
+npm install
+npx wrangler login
+npm run deploy
+```
+
+Cloudflare Dashboard → Workers & Pages → Create → Import a repository, Basil-AS/appgallery-downloader, branch master, Build command npm run build, Deploy command npx wrangler deploy. Конфигурация wrangler.jsonc включена. Аккаунт, OAuth-токены Huawei и secrets для реализованного клиентского протокола не нужны по публичному описанию, но это необходимо подтвердить live smoke. При необходимости дополнительных credentials хранить их исключительно как Worker secrets. Для публичного инстанса настройте Cloudflare Rate Limiting/WAF; код также поддерживает опциональный binding API_RATE_LIMITER.
+
+Ожидаемый адрес (если используется тот же workers.dev subdomain): https://appgallery-downloader.basil-as.workers.dev. Если он иной, измените константы WORKER_ORIGIN в api-patch.js и DEFAULT_API в scripts/client.mjs. Локальный Worker: npm run dev.
+
+## API для интеграций
+
+```sh
+API=https://appgallery-downloader.basil-as.workers.dev
+curl -fsS "$API/api/health"
+curl -fsSG "$API/api/v1/search" --data-urlencode 'q=AI Life'
+curl -fsSG "$API/api/v1/search" --data-urlencode 'q=com.huawei.'
+curl -fsSG "$API/api/v1/details" --data-urlencode 'package=com.huawei.smarthome'
+curl -fsSG "$API/api/v1/resolve" --data-urlencode 'package=com.huawei.smarthome'
+```
+
+resolve возвращает delivery.files[].url с оригинальным Huawei CDN. Ссылки временные, их не следует кэшировать длительно. /api/health проверяет конфигурацию Worker, не живой upstream. storefront — значение serviceZone, полученное от Huawei, а не произвольное значение страны. complete:false означает ограниченную поисковую выдачу. Ошибки имеют error.code/error.message и HTTP status. Полный контракт — в [docs/store-family.md](docs/store-family.md).
+
+## CLI и smoke
+
+Прямой режим не требует Worker, Wrangler или npm-зависимостей:
+
+```sh
+node scripts/appgallery-download.mjs search 'AI Life' --direct
+node scripts/appgallery-download.mjs resolve com.huawei.smarthome --direct
+node scripts/appgallery-download.mjs download com.huawei.smarthome --direct --output ./apk
+PACKAGE=com.huawei.smarthome npm run smoke:direct
+```
+
+Для работы с Worker уберите --direct; альтернативный backend задаётся --api URL или APPGALLERY_API. После деплоя:
+
+```sh
+PACKAGE=com.huawei.smarthome npm run smoke
+```
+
+CLI скачивает потоково, пишет временный файл, проверяет ZIP magic, затем переименовывает. ZIP magic не является полной проверкой ZIP/подписи APK. Live smoke проверяет точный package из ответа, имя версии и первые четыре байта CDN-файла. Физическая установка и проверка манифеста/подписи — отдельный этап перед стабильным релизом. В случае региональной недоступности smoke должен завершиться ошибкой, а не успехом. GitHub Actions: Verify web app (синтаксис, тесты, сборка), Live Huawei protocol (no Worker) (реальные запросы из runner), Live AppGallery Worker smoke (ручной запуск после деплоя).
+
+## Правила синхронизации
+
+Откройте три sibling checkout, выполните npm run check:family; после слияния всех PR npm run check:family -- --remote. Для CI доступен ручной workflow Family parity. Протоколы магазинов независимы, общие функции изменяются вместе. Не переносите в публичный GitHub credentials, личные данные, подписанные временные URL и необезличенные диагностические логи.
+
+MIT. Не связан с Huawei. Протокол внутреннего клиентского API может измениться без предупреждения. См. [NOTICE](NOTICE).

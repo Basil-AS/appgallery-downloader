@@ -1,0 +1,63 @@
+import { parseInput, APP_ID_RE, PACKAGE_RE, FAMILY_VERSION } from "../js/common.js";
+import { ApiError, createClient } from "./appgallery.js";
+const DEFAULT_ORIGINS = ["https://basil-as.github.io", "http://localhost:8000", "http://localhost:8080", "http://127.0.0.1:8000", "http://127.0.0.1:8080"];
+const API_VERSION = "1";
+const capabilities = { search: true, exactPackage: true, prefixCandidates: true, appId: true, apk: true, splits: false, abiSelection: false, versionHistory: false, regionSelection: false };
+function cors(request, env) {
+    const origin = request.headers.get("Origin");
+    if (!origin) return {};
+    const allowed = [...DEFAULT_ORIGINS, ...String(env.ALLOWED_ORIGINS || "").split(",").map(x => x.trim())];
+    if (origin !== new URL(request.url).origin && !allowed.includes(origin)) return null;
+    return { "Access-Control-Allow-Origin": origin, "Access-Control-Allow-Methods": "GET,OPTIONS", "Access-Control-Allow-Headers": "Accept,Content-Type", "Access-Control-Max-Age": "600", Vary: "Origin" };
+}
+const json = (body, status, headers = {}) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", ...headers } });
+function failure(error, headers) { const known = error instanceof ApiError; return json({ ok: false, store: "appgallery", error: { code: known ? error.code : "INTERNAL_ERROR", message: known ? error.message : "Internal error" } }, known ? error.status : 500, headers); }
+function bad(message) { return new ApiError("INVALID_INPUT", message, 400); }
+function parse(value) { try { return parseInput(value); } catch (error) { throw bad(error.message); } }
+async function exact(client, pkg) {
+    const result = await client.search(pkg);
+    const matches = result.apps.filter(a => a.packageName === pkg);
+    if (matches.length > 1) throw new ApiError("AMBIGUOUS", "Multiple AppGallery IDs match package", 409);
+    const id = matches[0]?.appId ?? await client.lookupPackage(pkg);
+    if (!id) throw new ApiError("NOT_FOUND", "Exact package not found in current storefront", 404);
+    const detail = await client.details(id);
+    if (detail.app.packageName !== pkg) throw new ApiError("PACKAGE_MISMATCH", "AppGallery returned a different package", 409);
+    return detail;
+}
+export function createWorker(client = createClient()) {
+    return { async fetch(request, env = {}) {
+        const url = new URL(request.url);
+        if (url.pathname !== "/api" && !url.pathname.startsWith("/api/")) return env.ASSETS ? env.ASSETS.fetch(request) : new Response("Not found", { status: 404 });
+        const headers = cors(request, env);
+        if (headers === null) return failure(new ApiError("ORIGIN_DENIED", "Origin not allowed", 403), { Vary: "Origin" });
+        if (request.method === "OPTIONS") return new Response(null, { status: 204, headers });
+        if (request.method !== "GET") return failure(new ApiError("METHOD_NOT_ALLOWED", "Use GET", 405), { ...headers, Allow: "GET, OPTIONS" });
+        const success = payload => json({ ok: true, store: "appgallery", apiVersion: API_VERSION, ...payload }, 200, headers);
+        try {
+            if (url.pathname === "/api/health") return success({ familyVersion: FAMILY_VERSION, adapter: "hispace-client", configured: true, upstreamChecked: false, capabilities });
+            if (!["/api/v1/search", "/api/v1/details", "/api/v1/resolve"].includes(url.pathname)) throw new ApiError("NOT_FOUND", "Unknown endpoint", 404);
+            if (env.API_RATE_LIMITER) {
+                const { success: allowed } = await env.API_RATE_LIMITER.limit({ key: request.headers.get("CF-Connecting-IP") || "unknown" });
+                if (!allowed) throw new ApiError("RATE_LIMITED", "Too many requests", 429);
+            }
+            if (url.pathname === "/api/v1/search") {
+                const q = parse(url.searchParams.get("q"));
+                if (q.kind === "id" || q.kind === "package") {
+                    const detail = q.kind === "id" ? await client.details(q.value) : await exact(client, q.value);
+                    return success({ apps: [detail.app], storefront: detail.storefront, complete: true });
+                }
+                const result = await client.search(q.value);
+                const apps = q.kind === "prefix" ? result.apps.filter(a => a.packageName?.startsWith(q.value)) : result.apps;
+                return success({ apps, storefront: result.storefront, complete: false });
+            }
+            const id = url.searchParams.get("id"), pkg = url.searchParams.get("package");
+            if ((!id && !pkg) || (id && !APP_ID_RE.test(id)) || (pkg && !PACKAGE_RE.test(pkg))) throw bad("Specify valid id (C...) or package");
+            const detail = id ? await client.details(id) : await exact(client, pkg);
+            if (pkg && detail.app.packageName !== pkg) throw new ApiError("PACKAGE_MISMATCH", "AppGallery returned a different package", 409);
+            if (url.pathname.endsWith("/details")) return success({ app: detail.app, storefront: detail.storefront, downloadAvailable: Boolean(detail.url && detail.app.versionName) });
+            if (!detail.url || !detail.app.versionName) throw new ApiError("DELIVERY_UNAVAILABLE", "No original APK with confirmed version in current storefront", 422);
+            return success({ app: detail.app, storefront: detail.storefront, delivery: { format: "apk", abi: null, verified: false, files: [{ kind: "base", name: `${detail.app.packageName}.apk`, url: detail.url, size: detail.app.size }] } });
+        } catch (error) { return failure(error, headers); }
+    } };
+}
+export default createWorker();

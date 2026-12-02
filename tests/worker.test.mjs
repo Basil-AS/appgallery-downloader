@@ -1,0 +1,96 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { parseInput } from "../js/common.js";
+import { createClient, isTrustedApkUrl, parseSearch, parseDetails, ApiError } from "../worker/appgallery.js";
+import { createWorker } from "../worker/site-worker.js";
+import { zipPrefix } from "../scripts/client.mjs";
+const id = "C10406921", pkg = "com.huawei.smarthome";
+const cdn = "https://appdlc-dre.hispace.dbankcloud.cn/dl/appdl/application/apk/a/example.apk?trackId=0";
+const info = { appid: id, package: pkg, name: "AI Life", versionName: "1.2.3", versionCode: "123", size: "1024", url: cdn };
+const fixture = { rtnCode: 0, layoutData: [{ dataList: [{ appInfo: info }, { appInfo: info }, { appInfo: { appid: "C2", name: "Other", package: "org.example.other" } }] }] };
+const details = parseDetails({ detailInfo: [info] }, id);
+const mockClient = { search: async () => ({ apps: parseSearch(fixture), storefront: "RU" }), details: async () => ({ ...details, storefront: "RU" }), lookupPackage: async () => id };
+const call = (worker, path, init) => worker.fetch(new Request(`https://appgallery.example${path}`, init), {});
+test("parse query, C-ID, links and strict prefix", () => {
+    assert.deepEqual(parseInput(pkg), { kind: "package", value: pkg });
+    assert.deepEqual(parseInput("com.huawei."), { kind: "prefix", value: "com.huawei." });
+    assert.deepEqual(parseInput("https://appgallery.huawei.com/#/app/C10406921?pkgName=x"), { kind: "id", value: id });
+    assert.equal(parseInput("https://appgallery.cloud.huawei.com/appDetail?pkgName=" + pkg).value, pkg);
+    assert.equal(parseInput("AI Life").kind, "name");
+    for (const q of ["", "foo|bar", "https://evil.example/app/C1", "https://appgallery.huawei.com.evil.example/app/C1"]) assert.throws(() => parseInput(q));
+});
+test("only Huawei HTTPS APK links, no deceptive host or HAP", () => {
+    assert.equal(isTrustedApkUrl(cdn), true);
+    for (const url of ["http://dbankcloud.com/a.apk", "https://dbankcloud.com.evil.test/a.apk", "https://u@dbankcloud.com/a.apk", "https://dbankcloud.com:8443/a.apk", "https://dbankcloud.com/a.hap", "https://example.com/a.apk"]) assert.equal(isTrustedApkUrl(url), false);
+});
+test("normalize and deduplicate search; reject malformed details", () => {
+    assert.equal(parseSearch(fixture).length, 2);
+    assert.throws(() => parseSearch({}));
+    assert.equal(details.app.packageName, pkg);
+    assert.equal(details.app.versionCode, 123);
+    assert.equal(parseDetails({ detailInfo: [{ ...info, url: "https://evil.test/a.apk" }] }, id).url, null);
+    assert.throws(() => parseDetails({ detailInfo: [{ ...info, appid: "C2" }] }, id));
+    assert.throws(() => parseDetails({ detailInfo: [] }, id), { code: "NOT_FOUND" });
+});
+test("handshake coalescing, discovered region, session reuse and retry with regional sign", async () => {
+    const calls = []; let searches = 0;
+    const client = createClient(async (url, options) => {
+        const body = Object.fromEntries(options.body); calls.push({ url: String(url), body });
+        assert.equal(options.redirect, "manual");
+        if (body.method === "client.front2") return Response.json({ sign: "fake-sign", serviceZone: "RU" });
+        if (body.method === "client.getTabDetail") { searches++; return Response.json(searches === 3 ? { rtnCode: 1 } : fixture); }
+        return Response.json({ rtnCode: 0, detailInfo: [info] });
+    });
+    const [a,b] = await Promise.all([client.search("AI Life"), client.search(pkg)]);
+    assert.equal(a.storefront, "RU"); assert.equal(b.apps.length, 2);
+    assert.equal(calls.filter(x => x.body.method === "client.front2").length, 1);
+    assert.match(calls[1].url, /store-drru/);
+    assert.equal(calls[0].body.deviceId.length, 64);
+    assert.equal(calls[1].body.deviceId, calls[0].body.deviceId);
+    await client.search(pkg);
+    const fronts=calls.filter(x=>x.body.method==="client.front2");
+    assert.equal(fronts.length,3);
+    assert.match(fronts[2].url,/store-drru/);
+    assert.equal(fronts[2].body.needServiceZone,"0");
+    assert.notEqual(fronts[0].body.deviceId,fronts[2].body.deviceId);
+    assert.equal((await client.details(id)).app.packageName,pkg);
+});
+test("package lookup accepts official redirect and hidden input", async () => {
+    for (const reply of [new Response(null,{status:302, headers: { Location: `https://appgallery.huawei.com/app/${id}?pkgName=${pkg}` } }), new Response(`<input type="hidden" value="https://appgallery.huawei.com/app/${id}?pkgName=${pkg}" id="redirectUrl">`)]) {
+        const client = createClient(async () => reply); assert.equal(await client.lookupPackage(pkg), id);
+    }
+});
+test("API exact search, prefix filter, details and delivery", async () => {
+    const worker = createWorker(mockClient);
+    const health = await (await call(worker, "/api/health")).json();
+    assert.equal(health.upstreamChecked, false);
+    const search = await (await call(worker, "/api/v1/search?q=com.huawei.")).json();
+    assert.equal(search.apps.length, 1); assert.equal(search.complete, false);
+    const exact = await (await call(worker, `/api/v1/search?q=${pkg}`)).json(); assert.equal(exact.apps[0].packageName, pkg);
+    const detail = await (await call(worker, `/api/v1/details?id=${id}`)).json(); assert.equal(detail.downloadAvailable, true);
+    const result = await (await call(worker, `/api/v1/resolve?package=${pkg}`)).json(); assert.equal(result.delivery.files[0].url, cdn); assert.equal(result.delivery.abi, null); assert.equal(result.delivery.verified, false);
+});
+test("API rejects bad inputs, origins, methods, unknown routes, mismatch", async () => {
+    const worker = createWorker(mockClient);
+    for (const [path, status] of [["/api/v1/resolve",400],["/api/v1/details?id=bad",400],[`/api/v1/resolve?id=${id}&package=org.wrong.app`,409],["/api/download?url=https://evil.test",404],["/api/v1/search?q=foo%7Cbar",400]]) assert.equal((await call(worker,path)).status,status);
+    assert.equal((await call(worker,"/api/health",{method:"POST"})).status,405);
+    assert.equal((await call(worker,"/api/health",{headers:{Origin:"https://evil.test"}})).status,403);
+    const preflight = await call(worker,"/api/v1/search",{method:"OPTIONS",headers:{Origin:"https://basil-as.github.io"}});
+    assert.equal(preflight.status,204); assert.equal(preflight.headers.get("access-control-allow-origin"),"https://basil-as.github.io");
+});
+test("unavailable delivery does not fabricate a URL or version", async () => {
+    const worker = createWorker({ ...mockClient, details: async () => ({ ...details, url: null, storefront: "RU" }) });
+    const response = await call(worker, `/api/v1/resolve?id=${id}`);
+    assert.equal(response.status,422); assert.equal((await response.json()).error.code,"DELIVERY_UNAVAILABLE");
+});
+test("rate limit and upstream errors remain distinguishable", async () => {
+    const worker = createWorker({ ...mockClient, search: async () => { throw new ApiError("RATE_LIMITED", "limit", 429); } });
+    assert.equal((await call(worker,"/api/v1/search?q=AI%20Life")).status,429);
+    const limited = await createWorker(mockClient).fetch(new Request("https://example.test/api/v1/search?q=x"),{API_RATE_LIMITER:{limit: async()=>({success:false})}});
+    assert.equal(limited.status,429);
+});
+test("APK smoke checks actual bytes and rejects HTML",async()=>{
+    assert.equal(await zipPrefix(new Response(new Uint8Array([0x50,0x4b,3,4,0]))),true);
+    assert.equal(await zipPrefix(new Response("<html>error</html>")),false);
+    assert.equal(await zipPrefix(new Response(new Uint8Array([0x50,0x4b]))),false);
+});

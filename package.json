@@ -1,0 +1,21 @@
+{
+  "name": "appgallery-downloader",
+  "version": "0.1.0-alpha.1",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "test": "node --test tests/*.test.mjs",
+    "deploy": "npm run build && wrangler deploy",
+    "dev": "npm run build && wrangler dev --port 8080",
+    "smoke": "node scripts/live-smoke.mjs",
+    "smoke:direct": "node scripts/live-smoke.mjs --direct",
+    "check:family": "node scripts/check-family.mjs"
+  },
+  "devDependencies": {
+    "wrangler": "^4.127.1"
+  }
+}
