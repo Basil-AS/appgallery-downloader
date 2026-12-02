@@ -6,6 +6,7 @@ on:
       - 'worker/**'
       - 'scripts/client.mjs'
       - 'scripts/live-smoke.mjs'
+      - 'scripts/probe-live.mjs'
       - 'js/common.js'
       - '.github/workflows/live-protocol.yml'
   workflow_dispatch:
@@ -26,5 +27,11 @@ jobs:
         with:
           node-version: 24
       - run: npm run smoke:direct
+        env:
+          PACKAGE: ${{ inputs.package || 'com.huawei.smarthome' }}
+
+      - name: Diagnose public response on failure
+        if: failure()
+        run: node scripts/probe-live.mjs
         env:
           PACKAGE: ${{ inputs.package || 'com.huawei.smarthome' }}
