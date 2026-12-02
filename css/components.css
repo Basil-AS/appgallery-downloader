@@ -1,2 +1,8 @@
 /* AppGallery-specific layout; shared controls and cards live in family.css. */
 .delivery p{margin:10px 0 0}.family-app-header>div{min-width:0}.family-app-header h2{overflow-wrap:anywhere}
+
+.region-control{display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px;margin-top:12px;min-width:0;font-size:13px}
+.region-control label{font-weight:650;color:var(--text)}
+.region-control select{min-width:0;max-width:100%;height:38px;border:1px solid var(--line);border-radius:8px;padding:0 10px;background:var(--surface-soft);color:var(--text)}
+.region-control span{min-width:0;color:var(--muted);overflow-wrap:anywhere}
+@media(max-width:560px){.region-control{display:grid;grid-template-columns:1fr}.region-control select{width:100%}}

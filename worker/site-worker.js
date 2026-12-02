@@ -1,8 +1,8 @@
 import { parseInput, APP_ID_RE, PACKAGE_RE, FAMILY_VERSION } from "../js/common.js";
-import { ApiError, createClient } from "./appgallery.js";
+import { ApiError, createClient, REGION_PROFILES } from "./appgallery.js";
 const DEFAULT_ORIGINS = ["https://basil-as.github.io", "http://localhost:8000", "http://localhost:8080", "http://127.0.0.1:8000", "http://127.0.0.1:8080"];
 const API_VERSION = "1";
-const capabilities = { search: true, exactPackage: true, prefixCandidates: true, appId: true, apk: true, splits: false, abiSelection: false, versionHistory: false, regionSelection: false };
+const capabilities = { search: true, exactPackage: true, prefixCandidates: true, appId: true, apk: true, splits: false, abiSelection: false, versionHistory: false, regionSelection: true, regionSelectionMode: "server" };
 function cors(request, env) {
     const origin = request.headers.get("Origin");
     if (!origin) return {};
@@ -36,7 +36,13 @@ async function exact(client, pkg) {
     if (detail.app.packageName !== pkg) throw new ApiError("PACKAGE_MISMATCH", "AppGallery returned a different package", 409);
     return detail;
 }
-export function createWorker(client = createClient()) {
+export function createWorker(defaultClient = createClient(), makeClient = region => createClient(fetch,{region})) {
+    const clients = new Map([["auto", defaultClient]]);
+    function getClient(region) {
+        if (!Object.hasOwn(REGION_PROFILES,region)) throw bad("region must be auto, eu, ru, cn or asia");
+        if (!clients.has(region)) clients.set(region,makeClient(region));
+        return clients.get(region);
+    }
     return { async fetch(request, env = {}) {
         const url = new URL(request.url);
         if (url.pathname !== "/api" && !url.pathname.startsWith("/api/")) return env.ASSETS ? env.ASSETS.fetch(request) : new Response("Not found", { status: 404 });
@@ -46,29 +52,31 @@ export function createWorker(client = createClient()) {
         if (request.method !== "GET") return failure(new ApiError("METHOD_NOT_ALLOWED", "Use GET", 405), { ...headers, Allow: "GET, OPTIONS" });
         const success = payload => json({ ok: true, store: "appgallery", apiVersion: API_VERSION, ...payload }, 200, headers);
         try {
-            if (url.pathname === "/api/health") return success({ familyVersion: FAMILY_VERSION, adapter: "hispace-client", configured: true, upstreamChecked: false, capabilities });
+            if (url.pathname === "/api/health") return success({ familyVersion: FAMILY_VERSION, adapter: "hispace-client", configured: true, upstreamChecked: false, capabilities, regions: Object.keys(REGION_PROFILES) });
             if (!["/api/v1/search", "/api/v1/details", "/api/v1/resolve"].includes(url.pathname)) throw new ApiError("NOT_FOUND", "Unknown endpoint", 404);
             if (env.API_RATE_LIMITER) {
                 const { success: allowed } = await env.API_RATE_LIMITER.limit({ key: request.headers.get("CF-Connecting-IP") || "unknown" });
                 if (!allowed) throw new ApiError("RATE_LIMITED", "Too many requests", 429);
             }
+            const requestedRegion = (url.searchParams.get("region") || "auto").toLowerCase();
+            const client = getClient(requestedRegion);
             if (url.pathname === "/api/v1/search") {
                 const q = parse(url.searchParams.get("q"));
                 if (q.kind === "id" || q.kind === "package") {
                     const detail = q.kind === "id" ? await client.details(q.value) : await exact(client, q.value);
-                    return success({ apps: [detail.app], storefront: detail.storefront, complete: true });
+                    return success({ apps: [detail.app], storefront: detail.storefront, requestedRegion, serverRegion: detail.serverRegion ?? null, complete: true });
                 }
                 const result = await client.search(q.value);
                 const apps = q.kind === "prefix" ? result.apps.filter(a => a.packageName?.startsWith(q.value)) : result.apps;
-                return success({ apps, storefront: result.storefront, complete: false });
+                return success({ apps, storefront: result.storefront, requestedRegion, serverRegion: result.serverRegion ?? null, complete: false });
             }
             const id = url.searchParams.get("id"), pkg = url.searchParams.get("package");
             if ((!id && !pkg) || (id && !APP_ID_RE.test(id)) || (pkg && !PACKAGE_RE.test(pkg))) throw bad("Specify valid id (C...) or package");
             const detail = id ? await client.details(id) : await exact(client, pkg);
             if (pkg && detail.app.packageName !== pkg) throw new ApiError("PACKAGE_MISMATCH", "AppGallery returned a different package", 409);
-            if (url.pathname.endsWith("/details")) return success({ app: detail.app, storefront: detail.storefront, downloadAvailable: Boolean(detail.url && detail.app.versionName) });
+            if (url.pathname.endsWith("/details")) return success({ app: detail.app, storefront: detail.storefront, requestedRegion, serverRegion: detail.serverRegion ?? null, downloadAvailable: Boolean(detail.url && detail.app.versionName) });
             if (!detail.url || !detail.app.versionName) throw new ApiError("DELIVERY_UNAVAILABLE", "No original APK with confirmed version in current storefront", 422);
-            return success({ app: detail.app, storefront: detail.storefront, delivery: { format: "apk", abi: null, verified: false, files: [{ kind: "base", name: `${detail.app.packageName}.apk`, url: detail.url, size: detail.app.size }] } });
+            return success({ app: detail.app, storefront: detail.storefront, requestedRegion, serverRegion: detail.serverRegion ?? null, delivery: { format: "apk", abi: null, verified: false, files: [{ kind: "base", name: `${detail.app.packageName}.apk`, url: detail.url, size: detail.app.size }] } });
         } catch (error) { return failure(error, headers); }
     } };
 }

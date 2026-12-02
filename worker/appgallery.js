@@ -3,7 +3,16 @@ import { APP_ID_RE, PACKAGE_RE, storeUrl } from "../js/common.js";
 // Independent client implementation; public protocol reference in NOTICE.
 const API_PATH = "/hwmarket/api/clientApi";
 const HOSTS = Object.freeze({ EU: "store-dre.hispace.dbankcloud.com", RU: "store-drru.hispace.dbankcloud.ru", CN: "store-drcn.hispace.dbankcloud.com", ASIA: "store-dra.hispace.dbankcloud.com" });
-const ASIA_ZONES = new Set("AE AF AG AI AM AO AQ AR AS AW AZ BB BD BF BH BI BJ BL BM BN BO BR BS BT BV BW BZ CC CD CF CG CI CK CL CM CO CR CU CV CX DJ DM DO DZ EC EG EH ER ET FJ FK FM GA GD GE GF GH GI GL GM GN GP GQ GS GT GU GW GY HK HM HN HT ID IO IQ IR JM JO JP KE KG KH KI KM KN KP KR KW KY KZ LA LB LC LK LR LS LY MA MG MH ML MM MN MO MP MQ MR MS MU MV MW MX MY MZ NA NC NF NG NI NP NR NU OM PA PE PF PG PH PK PN PR PS PW PY QA RE RW SA SB SC SD SG SH SL SN SO SR SS ST SV SZ TC TD TF TG TH TJ TK TL TM TN TO TT TV TW TZ UG UY UZ VE VG VI VN VU WF WS YE YT ZA ZM ZW".split(" "));
+// Regional server routing is not equivalent to changing the Huawei account country.
+export const REGION_PROFILES = Object.freeze({
+    auto: null,
+    eu: Object.freeze({host:HOSTS.EU,fields:{}}),
+    ru: Object.freeze({host:HOSTS.RU,fields:{locale:"ru_RU",serviceZone:"RU"}}),
+    cn: Object.freeze({host:HOSTS.CN,fields:{locale:"zh_CN",serviceZone:"CN"}}),
+    asia: Object.freeze({host:HOSTS.ASIA,fields:{locale:"en_IN"}})
+});
+const serverRegion = host => Object.keys(HOSTS).find(key=>HOSTS[key]===host)?.toLowerCase() || null;
+const ASIA_ZONES = new Set("AE AF AG AI AM AO AQ AR AS AW AZ BB BD BF BH BI BJ BL BM BN BO BR BS BT BV BW BY BZ CC CD CF CG CI CK CL CM CO CR CU CV CX DJ DM DO DZ EC EG EH ER ET FJ FK FM GA GD GE GF GH GI GL GM GN GP GQ GS GT GU GW GY HK HM HN HT ID IN IO IQ IR JM JO JP KE KG KH KI KM KN KP KR KW KY KZ LA LB LC LK LR LS LY MA MG MH ML MM MN MO MP MQ MR MS MU MV MW MX MY MZ NA NC NF NG NI NP NR NU OM PA PE PF PG PH PK PN PR PS PW PY QA RE RW SA SB SC SD SG SH SL SN SO SR SS ST SV SZ TC TD TF TG TH TJ TK TL TM TN TO TT TV TW TZ UG UY UZ VE VG VI VN VU WF WS YE YT ZA ZM ZW".split(" "));
 const CLIENT = { version: "16.5.1", versionCode: "160501301", userAgent: "HiSpace##16.5.1.301##google##Pixel 8 Pro" };
 const TTL = 60 * 60 * 1000;
 export class ApiError extends Error {
@@ -74,7 +83,10 @@ async function boundedText(response, limit) {
         }
     } finally { reader.releaseLock(); }
 }
-export function createClient(fetcher = fetch) {
+export function createClient(fetcher = fetch, { region = "auto" } = {}) {
+    if (!Object.hasOwn(REGION_PROFILES,region)) throw new ApiError("INVALID_REGION","Unknown AppGallery region",400);
+    const profile=REGION_PROFILES[region];
+    const fields=profile?.fields || {};
     let session = null, pending = null;
     const knownPackages = new Map();
     async function post(host, fields) {
@@ -91,15 +103,17 @@ export function createClient(fetcher = fetch) {
         if (!data || typeof data !== "object" || Array.isArray(data)) throw new ApiError("INVALID_RESPONSE", "Invalid AppGallery response");
         return data;
     }
-    const front = (host, id, needZone) => post(host, { ...common(id), method: "client.front2", version: CLIENT.version, versionCode: CLIENT.versionCode, packageName: "com.huawei.appmarket", zone: "1", phoneType: "Pixel 8 Pro", firmwareVersion: "16", isFirstLaunch: "1", oobe: "0", needServiceZone: String(needZone) });
+    const front = (host, id, needZone) => post(host, { ...common(id), method: "client.front2", version: CLIENT.version, versionCode: CLIENT.versionCode, packageName: "com.huawei.appmarket", zone: "1", phoneType: "Pixel 8 Pro", firmwareVersion: "16", isFirstLaunch: "1", oobe: "0", needServiceZone: String(needZone), ...fields });
     async function establish(forceRegional = false) {
-        const id = deviceId(), probe = await front(HOSTS.EU, id, 1);
-        const zone = text(probe.serviceZone).toUpperCase() || null, host = zoneHost(zone);
+        const id = deviceId(), probe = await front(profile?.host || HOSTS.EU, id, 1);
+        const zone = text(probe.serviceZone).toUpperCase() || null;
+        const host = profile?.host || zoneHost(zone);
         // Initial discovery can issue a sign. After rejection obtain a fresh sign at the actual regional host.
-        const sign = !forceRegional && text(probe.sign) || text((await front(host, id, 0)).sign);
+        const second = !forceRegional && text(probe.sign) ? null : await front(host,id,profile ? 1 : 0);
+        const sign = second ? text(second.sign) : text(probe.sign);
         if (!sign) throw new ApiError("SESSION_UNAVAILABLE", "AppGallery did not issue a client session");
         knownPackages.clear();
-        return { id, host, zone, sign, expires: Date.now() + TTL };
+        return { id, host, zone: text(second?.serviceZone).toUpperCase() || zone, sign, expires: Date.now() + TTL };
     }
     async function ensure(forceRegional = false) {
         if (session?.expires > Date.now()) return session;
@@ -110,26 +124,26 @@ export function createClient(fetcher = fetch) {
         let code = "";
         for (let attempt = 0; attempt < 2; attempt++) {
             const s = await ensure(attempt > 0);
-            const raw = await post(s.host, { ...common(s.id), method, sign: s.sign, ...params });
-            if (String(raw.rtnCode) === "0") return { raw, storefront: s.zone };
+            const raw = await post(s.host, { ...common(s.id), method, sign: s.sign, ...params, ...fields });
+            if (String(raw.rtnCode) === "0") return { raw, storefront: text(raw.serviceZone).toUpperCase() || s.zone, serverRegion: serverRegion(s.host) };
             code = /^-?\d{1,12}$/.test(text(raw.rtnCode)) ? text(raw.rtnCode) : "unknown";
             if (session === s) session = null;
         }
         throw new ApiError("UPSTREAM_REJECTED", `AppGallery rejected ${method} (rtnCode=${code}) after session refresh`);
     }
     async function search(query) {
-        const { raw, storefront } = await call("client.getTabDetail", { uri: `searchApp|${query}`, maxResults: "25", reqPageNum: "1", isSupportPage: "1" });
+        const { raw, storefront, serverRegion } = await call("client.getTabDetail", { uri: `searchApp|${query}`, maxResults: "25", reqPageNum: "1", isSupportPage: "1" });
         const apps=parseSearch(raw);
         for (const app of apps) if (app.packageName) {
             const ids=knownPackages.get(app.packageName)||new Set();
             ids.add(app.appId); knownPackages.set(app.packageName,ids);
         }
         while (knownPackages.size>1000) knownPackages.delete(knownPackages.keys().next().value);
-        return { apps, storefront };
+        return { apps, storefront, serverRegion };
     }
     async function details(id) {
-        const { raw, storefront } = await call("client.appDetailById", { id });
-        return { ...parseDetails(raw, id), storefront };
+        const { raw, storefront, serverRegion } = await call("client.appDetailById", { id });
+        return { ...parseDetails(raw, id), storefront, serverRegion };
     }
     async function lookupPackage(pkg) {
         const known=knownPackages.get(pkg);

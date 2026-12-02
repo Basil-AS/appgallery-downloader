@@ -20,4 +20,4 @@ async function request(path, params = {}, signal) {
     if (!response.ok || !data.ok) throw new Error(`${data.error?.code || response.status}: ${data.error?.message || "Ошибка API"}`);
     return data;
 }
-export const api = Object.freeze({ health: signal => request("/api/health", {}, signal), search: (q, signal) => request("/api/v1/search", { q }, signal), details: (id, signal) => request("/api/v1/details", { id }, signal), resolve: (id, packageName, signal) => request("/api/v1/resolve", { id, package: packageName }, signal) });
+export const api = Object.freeze({ health: signal => request("/api/health", {}, signal), search: (q, signal, region="auto") => request("/api/v1/search", { q, region }, signal), details: (id, signal, region="auto") => request("/api/v1/details", { id, region }, signal), resolve: (id, packageName, signal, region="auto") => request("/api/v1/resolve", { id, package: packageName, region }, signal) });

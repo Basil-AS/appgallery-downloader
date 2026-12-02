@@ -113,3 +113,12 @@ node download.mjs --help
 
 
 Сборка standalone CLI: `node scripts/build-cli.mjs`, контроль актуальности: `node scripts/build-cli.mjs --check`. Общая оболочка и ядро CLI синхронизируются побайтово через `npm run check:family -- --remote`. Browser and CLI regression проверяет desktop/mobile, UI, скачивание скрипта, реальный API и APK. Полную загрузку можно запустить вручную с параметром full.
+
+## Региональные серверы Huawei
+
+API `search`, `details`, `resolve` принимает `region=auto|eu|ru|cn|asia`. Это выбор регионального сервера HiSpace, а не гарантированная смена страны HUAWEI ID. Ответ содержит `requestedRegion`, `serverRegion` и фактический `storefront`, возвращённый Huawei. Сессии и кэши сопоставления пакетов разделены по выбранным серверам. Реальный тест из US: CN вернул `CN`, RU и EU вернули `US`, несмотря на явные параметры страны. [Лог исследования](https://github.com/Basil-AS/appgallery-downloader/actions/runs/46987416339).
+
+```bash
+node scripts/appgallery-download.mjs search 'AI Life' --region cn --direct
+node scripts/appgallery-download.mjs resolve com.huawei.smarthome --region ru
+```
