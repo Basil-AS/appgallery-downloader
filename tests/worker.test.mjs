@@ -136,3 +136,27 @@ test("package token fallback must confirm an exact matching package",async()=>{
     assert.equal(r.status,200);assert.deepEqual(queries,[pkg,"smarthome"]);
     assert.equal((await r.json()).app.packageName,pkg);
 });
+
+test("regional server choice is isolated from effective storefront and other sessions",async()=>{
+    const calls=[];
+    const fetcher=async(url,init)=>{
+        const body=Object.fromEntries(init.body);calls.push({host:new URL(url).hostname,body});
+        if(body.method==="client.front2")return Response.json({sign:"fixture-"+body.deviceId,serviceZone:new URL(url).hostname.includes("drcn")?"CN":"US"});
+        if(body.method==="client.getTabDetail")return Response.json(fixture);
+        return Response.json({rtnCode:0,detailInfo:[info]});
+    };
+    const worker=createWorker(createClient(fetcher),region=>createClient(fetcher,{region}));
+    const ru=await (await call(worker,`/api/v1/resolve?id=${id}&region=ru`)).json();
+    const cn=await (await call(worker,`/api/v1/resolve?id=${id}&region=cn`)).json();
+    assert.equal(ru.requestedRegion,"ru");assert.equal(ru.serverRegion,"ru");assert.equal(ru.storefront,"US");
+    assert.equal(cn.requestedRegion,"cn");assert.equal(cn.serverRegion,"cn");assert.equal(cn.storefront,"CN");
+    const fronts=calls.filter(c=>c.body.method==="client.front2");assert.equal(fronts.length,2);
+    assert.match(fronts[0].host,/drru/);assert.match(fronts[1].host,/drcn/);
+    assert.notEqual(fronts[0].body.deviceId,fronts[1].body.deviceId);
+    assert.equal(fronts[1].body.locale,"zh_CN");
+    await call(worker,`/api/v1/details?id=${id}&region=ru`);
+    assert.equal(calls.filter(c=>c.body.method==="client.front2").length,2);
+    assert.equal(calls.at(-1).host,fronts[0].host);
+    assert.equal((await call(worker,"/api/v1/search?q=AI%20Life&region=https://evil.example")).status,400);
+    assert.equal((await call(worker,"/api/v1/search?q=AI%20Life&region=__proto__")).status,400);
+});

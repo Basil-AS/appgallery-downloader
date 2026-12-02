@@ -1,5 +1,7 @@
 import { api } from "../api-patch.js";
 import { setup } from "./actions.js";
 const $ = selector => document.querySelector(selector);
-setup({ form: $("#searchForm"), input: $("#searchInput"), clear: $("#clearSearch"), results: $("#searchResults"), status: $("#searchStatus"), details: $("#appCard"), delivery: $("#delivery") });
-api.health().then(data => { $("#apiStatus").textContent = data.configured ? "API доступен" : "API не настроен"; $("#apiStatus").dataset.kind = data.configured ? "ok" : "error"; }).catch(() => { $("#apiStatus").textContent = "API недоступен"; $("#apiStatus").dataset.kind = "error"; });
+const region=$("#appgalleryRegion");
+try { const stored=localStorage.getItem("appgallery-region"); if([...region.options].some(o=>o.value===stored))region.value=stored; }catch{}
+setup({ region, regionInfo: $("#appgalleryRegionInfo"), form: $("#searchForm"), input: $("#searchInput"), clear: $("#clearSearch"), results: $("#searchResults"), status: $("#searchStatus"), details: $("#appCard"), delivery: $("#delivery") });
+api.health().then(data => { region.disabled = data.capabilities?.regionSelectionMode !== "server"; if(region.disabled)region.value="auto"; $("#apiStatus").textContent = data.configured ? "API доступен" : "API не настроен"; $("#apiStatus").dataset.kind = data.configured ? "ok" : "error"; }).catch(() => { region.disabled=true; region.value="auto"; $("#apiStatus").textContent = "API недоступен"; $("#apiStatus").dataset.kind = "error"; });

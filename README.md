@@ -10,7 +10,7 @@
 - Точное совпадение пакета подтверждается через карточку. Префикс ограничен кандидатами поиска, не перечисляет каталог.
 - Метаданные и исходная CDN-ссылка при наличии APK и подтверждённого имени версии; прямое скачивание без хранения файла в Worker.
 - Клиентская сессия Huawei, автоматический storefront от сервера, обновление сессии после отказа, строгий список API/доменов, CORS и ограничение ответа.
-- CLI работает напрямую через Huawei или через Worker. Не поддерживаются HAP, RPK, split/APKS, старые версии, принудительный регион или выбор ABI. APK подпись проверяется отдельно.
+- CLI работает напрямую через Huawei или через Worker. Не поддерживаются HAP, RPK, split/APKS, старые версии и выбор ABI. Можно выбрать региональный сервер; страна каталога определяется Huawei. APK подпись проверяется отдельно.
 
 ## GitHub Pages
 
@@ -113,3 +113,14 @@ node download.mjs --help
 
 
 Сборка standalone CLI: `node scripts/build-cli.mjs`, контроль актуальности: `node scripts/build-cli.mjs --check`. Общая оболочка и ядро CLI синхронизируются побайтово через `npm run check:family -- --remote`. Browser and CLI regression проверяет desktop/mobile, UI, скачивание скрипта, реальный API и APK. Полную загрузку можно запустить вручную с параметром full.
+
+## Региональные серверы Huawei
+
+API `search`, `details`, `resolve` принимает `region=auto|eu|ru|cn|asia`. Это выбор регионального сервера HiSpace, а не гарантированная смена страны HUAWEI ID. Ответ содержит `requestedRegion`, `serverRegion` и фактический `storefront`, возвращённый Huawei. Сессии и кэши сопоставления пакетов разделены по выбранным серверам. Реальный тест из US: CN вернул `CN`, RU и EU вернули `US`, несмотря на явные параметры страны. [Лог исследования](https://github.com/Basil-AS/appgallery-downloader/actions/runs/46987416339).
+
+```bash
+node scripts/appgallery-download.mjs search 'AI Life' --region cn --direct
+node scripts/appgallery-download.mjs resolve com.huawei.smarthome --region ru
+```
+
+Для общего standalone CLI: `node download.mjs com.huawei.smarthome --region cn --output ./apk`. Допустимы `auto`, `eu`, `ru`, `cn`, `asia`. В `delivery.json` сохраняются запрошенный сервер, фактический сервер и storefront. При повторном запуске с `--failed` указывайте тот же `--region`.

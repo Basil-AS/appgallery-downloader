@@ -1,0 +1,24 @@
+name: Live AppGallery regional servers
+on:
+  pull_request:
+    branches: [master]
+    paths: ['worker/**','scripts/live-smoke.mjs','.github/workflows/region-smoke.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  region:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        region: [eu, ru, cn, asia]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - run: node scripts/live-smoke.mjs --direct --by-name
+        env:
+          APPGALLERY_REGION: ${{ matrix.region }}
