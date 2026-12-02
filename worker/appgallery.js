@@ -16,11 +16,11 @@ export function isTrustedApkUrl(value) {
     try {
         const u = new URL(value), host = u.hostname;
         return u.protocol === "https:" && !u.username && !u.password && !u.port &&
-            ["dbankcloud.com", "dbankcloud.ru", "dbankcloud.cn"].some(s => host === s || host.endsWith(`.${s}`)) && /\.apk$/i.test(u.pathname);
+            ["dbankcloud.com", "dbankcloud.ru", "dbankcloud.cn", "dbankcdn.com"].some(s => host === s || host.endsWith(`.${s}`)) && /\.apk$/i.test(u.pathname);
     } catch { return false; }
 }
 function imageUrl(value) {
-    try { const u = new URL(value); return u.protocol === "https:" && !u.username && !u.password && !u.port && ["dbankcloud.com", "dbankcloud.cn", "dbankcloud.ru", "huawei.com", "huawei.ru"].some(s => u.hostname === s || u.hostname.endsWith(`.${s}`)) ? u.href : null; } catch { return null; }
+    try { const u = new URL(value); return u.protocol === "https:" && !u.username && !u.password && !u.port && ["dbankcloud.com", "dbankcloud.cn", "dbankcloud.ru", "dbankcdn.com", "huawei.com", "huawei.ru"].some(s => u.hostname === s || u.hostname.endsWith(`.${s}`)) ? u.href : null; } catch { return null; }
 }
 function normalizeApp(raw, id = "") {
     const appId = text(raw?.appid ?? raw?.appId ?? id).toUpperCase();
@@ -76,6 +76,7 @@ async function boundedText(response, limit) {
 }
 export function createClient(fetcher = fetch) {
     let session = null, pending = null;
+    const knownPackages = new Map();
     async function post(host, fields) {
         const body = new URLSearchParams(Object.entries(fields).sort(([a],[b]) => a < b ? -1 : a > b ? 1 : 0));
         let response;
@@ -97,6 +98,7 @@ export function createClient(fetcher = fetch) {
         // Initial discovery can issue a sign. After rejection obtain a fresh sign at the actual regional host.
         const sign = !forceRegional && text(probe.sign) || text((await front(host, id, 0)).sign);
         if (!sign) throw new ApiError("SESSION_UNAVAILABLE", "AppGallery did not issue a client session");
+        knownPackages.clear();
         return { id, host, zone, sign, expires: Date.now() + TTL };
     }
     async function ensure(forceRegional = false) {
@@ -117,13 +119,22 @@ export function createClient(fetcher = fetch) {
     }
     async function search(query) {
         const { raw, storefront } = await call("client.getTabDetail", { uri: `searchApp|${query}`, maxResults: "25", reqPageNum: "1", isSupportPage: "1" });
-        return { apps: parseSearch(raw), storefront };
+        const apps=parseSearch(raw);
+        for (const app of apps) if (app.packageName) {
+            const ids=knownPackages.get(app.packageName)||new Set();
+            ids.add(app.appId); knownPackages.set(app.packageName,ids);
+        }
+        while (knownPackages.size>1000) knownPackages.delete(knownPackages.keys().next().value);
+        return { apps, storefront };
     }
     async function details(id) {
         const { raw, storefront } = await call("client.appDetailById", { id });
         return { ...parseDetails(raw, id), storefront };
     }
     async function lookupPackage(pkg) {
+        const known=knownPackages.get(pkg);
+        if(known?.size===1)return [...known][0];
+        if(known?.size>1)throw new ApiError("AMBIGUOUS","Multiple observed AppGallery IDs match package",409);
         const hosts = new Set(["appgallery.huawei.com", "appgallery.cloud.huawei.com", "appgallery.huawei.ru"]);
         const target = new URL("https://appgallery.cloud.huawei.com/appDetail");
         target.searchParams.set("pkgName", pkg);
@@ -140,13 +151,27 @@ export function createClient(fetcher = fetch) {
             } catch { return null; }
         }
         let current = target;
-        const seen = new Set();
+        const seen = new Set(), cookies = new Map();
         for (let hop=0; hop<5; hop++) {
-            if (!safe(current) || seen.has(current.href)) return null;
-            seen.add(current.href);
+            if (!safe(current)) return null;
+            // Anonymous cookies scoped to the exact HTTPS host and applicable paths.
+            const cookie=[...cookies.values()].filter(c=>c.host===current.hostname && (current.pathname===c.path || current.pathname.startsWith(c.path.endsWith("/")?c.path:c.path+"/"))).map(c=>c.name+"="+c.value).join("; ");
+            const key=current.href+"\n"+cookie;
+            if(seen.has(key))return null;
+            seen.add(key);
             let response;
-            try { response = await fetcher(current, { redirect: "manual", signal: AbortSignal.timeout(8000), headers: { Accept: "text/html" } }); }
+            try { response = await fetcher(current, { redirect: "manual", signal: AbortSignal.timeout(8000), headers: { Accept: "text/html,application/xhtml+xml", "User-Agent": "Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Mobile Safari/537.36", "Accept-Language":"en-US,en;q=0.9", ...(cookie?{Cookie:cookie}:{}) } }); }
             catch { return null; }
+            for(const line of response.headers.getSetCookie?.() || []){
+                const [pair,...attrs]=line.split(";").map(x=>x.trim());
+                const m=pair.match(/^([!#$%&'*+.^_`|~0-9A-Za-z-]+)=([^;\r\n]{0,2048})$/);
+                if(!m)continue;
+                const path=attrs.find(x=>/^path=/i.test(x))?.slice(5)||current.pathname.slice(0,current.pathname.lastIndexOf("/")+1)||"/";
+                if(!path.startsWith("/"))continue;
+                const k=current.hostname+"\n"+path+"\n"+m[1];
+                if(attrs.some(x=>/^max-age=0$/i.test(x))||!m[2])cookies.delete(k);
+                else if(cookies.size<12||cookies.has(k))cookies.set(k,{host:current.hostname,path,name:m[1],value:m[2]});
+            }
             if ([301,302,303,307,308].includes(response.status)) {
                 const location = response.headers.get("location");
                 await response.body?.cancel();

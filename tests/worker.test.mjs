@@ -113,3 +113,26 @@ test("search maps actual Huawei summary field names",()=>{
     const r=parseSearch({layoutData:[{dataList:[{appid:id,name:"AI Life",package:pkg,appVersionName:"17.0.4.316",intro:"Public description"}]}]});
     assert.equal(r[0].versionName,"17.0.4.316");assert.equal(r[0].description,"Public description");
 });
+
+test("Huawei dbankcdn delivery redirect hostname is trusted, deceptive suffix is not",()=>{
+    assert.equal(isTrustedApkUrl("https://appdl-11-drcn.dbankcdn.com/dl/example.apk"),true);
+    assert.equal(isTrustedApkUrl("https://appdl-11-drcn.dbankcdn.com.evil.test/dl/example.apk"),false);
+});
+test("official same-URL redirect can establish anonymous host-only cookies", async()=>{
+    const calls=[];
+    const client=createClient(async(url,init)=>{
+        calls.push({url:String(url),headers:new Headers(init.headers)});
+        if(calls.length===1)return new Response(null,{status:302,headers:{Location:String(url),"Set-Cookie":"session=public-redirect; Path=/; Secure"}});
+        assert.equal(calls[1].headers.get("Cookie"),"session=public-redirect");
+        return new Response(`<input id="redirectUrl" value="https://appgallery.huawei.com/app/${id}">`);
+    });
+    assert.equal(await client.lookupPackage(pkg),id);
+    assert.equal(calls.length,2);
+});
+test("package token fallback must confirm an exact matching package",async()=>{
+    const queries=[];
+    const client={...mockClient,lookupPackage:async()=>null,search:async(q)=>{queries.push(q);return {apps:q==="smarthome"?[details.app]:[],storefront:"US"}}};
+    const r=await call(createWorker(client),`/api/v1/resolve?package=${pkg}`);
+    assert.equal(r.status,200);assert.deepEqual(queries,[pkg,"smarthome"]);
+    assert.equal((await r.json()).app.packageName,pkg);
+});

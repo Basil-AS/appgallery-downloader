@@ -26,7 +26,14 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: 24
-      - run: npm run smoke:direct
+      - name: Live name-to-APK (independent of exact package lookup)
+        run: npm run smoke:direct -- --by-name
+        env:
+          APP_NAME: AI Life
+          PACKAGE: com.huawei.smarthome
+      - name: Live cold exact package lookup
+        if: always()
+        run: npm run smoke:direct
         env:
           PACKAGE: ${{ inputs.package || 'com.huawei.smarthome' }}
 

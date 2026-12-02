@@ -20,7 +20,7 @@ const client=createClient(async(url,init)=>{
         } catch { info.json=false; }
         console.log("UPSTREAM",JSON.stringify(info));
     } else {
-        const info={host:new URL(url).hostname,status:response.status,contentType:response.headers.get("content-type")};
+        const info={host:new URL(url).hostname,status:response.status,contentType:response.headers.get("content-type"),setCookieCount:response.headers.getSetCookie?.().length||0,cookieSent:Boolean(new Headers(init?.headers).get("cookie"))};
         try { const l=new URL(response.headers.get("location")||"",url); info.redirectHost=l.hostname; info.redirectPath=l.pathname.slice(0,120); info.redirectQueryKeys=[...l.searchParams.keys()]; info.appId=l.href.match(/(?:\/|=)(C\d{1,20})(?:[/?&#]|$)/i)?.[1]||null; } catch {}
         if(response.ok) {
             try {const html=(await response.clone().text()).slice(0,262144);info.redirectInput=/\bid=["']redirectUrl["']/i.test(html);info.cIds=[...new Set(html.match(/\bC\d{5,20}\b/g)||[])].slice(0,8);}catch{}

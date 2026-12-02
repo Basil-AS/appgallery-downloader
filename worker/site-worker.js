@@ -18,7 +18,19 @@ async function exact(client, pkg) {
     const result = await client.search(pkg);
     const matches = result.apps.filter(a => a.packageName === pkg);
     if (matches.length > 1) throw new ApiError("AMBIGUOUS", "Multiple AppGallery IDs match package", 409);
-    const id = matches[0]?.appId ?? await client.lookupPackage(pkg);
+    let id = matches[0]?.appId ?? await client.lookupPackage(pkg);
+    // AppGallery text search is not an exact package lookup. Try bounded package-token candidates
+    // only after the documented package link fails; never resolve a non-matching package.
+    if (!id) {
+        const last=pkg.split(".").at(-1);
+        const words=last.replace(/([a-z0-9])([A-Z])/g,"$1 $2").replace(/[_-]+/g," ").trim();
+        if(words.length>=3&&words!==pkg){
+            const candidate=await client.search(words);
+            const found=candidate.apps.filter(a=>a.packageName===pkg);
+            if(found.length>1)throw new ApiError("AMBIGUOUS","Multiple AppGallery IDs match package",409);
+            id=found[0]?.appId;
+        }
+    }
     if (!id) throw new ApiError("NOT_FOUND", "Exact package not found in current storefront", 404);
     const detail = await client.details(id);
     if (detail.app.packageName !== pkg) throw new ApiError("PACKAGE_MISMATCH", "AppGallery returned a different package", 409);
