@@ -1,0 +1,36 @@
+name: Full APK integrity smoke
+on:
+  push:
+    branches: [master]
+    paths:
+      - '.github/workflows/full-apk-smoke.yml'
+  workflow_dispatch:
+    inputs:
+      package:
+        description: Exact public package to download and verify
+        required: true
+        default: com.huawei.smarthome
+permissions:
+  contents: read
+jobs:
+  verify-apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - name: Locate Android build tools
+        run: |
+          set -eu
+          sdk="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          signer="$(find "$sdk/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
+          test -n "$signer"
+          tools="$(dirname "$signer")"
+          test -x "$tools/aapt"
+          echo "ANDROID_BUILD_TOOLS=$tools" >> "$GITHUB_ENV"
+      - name: Download and verify official APK
+        run: node scripts/verify-live-apk.mjs
+        env:
+          PACKAGE: ${{ inputs.package || 'com.huawei.smarthome' }}

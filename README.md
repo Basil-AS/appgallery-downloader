@@ -1,6 +1,6 @@
 # AppGallery APK Downloader
 
-Неофициальный открытый инструмент для поиска Android-приложений Huawei AppGallery и получения временных оригинальных ссылок на APK. Версия 0.1.0-alpha.1. Протокол реализован по публичным наблюдениям; реальная выдача APK требует live-проверки. Не зеркало APK и не AppGallery Connect API.
+Неофициальный открытый инструмент для поиска Android-приложений Huawei AppGallery и получения временных оригинальных ссылок на APK. Версия 0.1.0-alpha.1. Реальный поиск по названию и точному package name, карточка и первые байты APK проверены в GitHub Actions для AI Life (storefront US). Не зеркало APK и не AppGallery Connect API.
 
 [Веб-интерфейс](https://basil-as.github.io/appgallery-downloader/) · [RuStore Downloader](https://basil-as.github.io/rustore-downloader/) · [Google Play Downloader](https://basil-as.github.io/google-play-downloader/) · [Общий контракт](docs/store-family.md)
 
@@ -81,3 +81,10 @@ CLI скачивает потоково, пишет временный файл,
 Откройте три sibling checkout, выполните npm run check:family; после слияния всех PR npm run check:family -- --remote. Для CI доступен ручной workflow Family parity. Протоколы магазинов независимы, общие функции изменяются вместе. Не переносите в публичный GitHub credentials, личные данные, подписанные временные URL и необезличенные диагностические логи.
 
 MIT. Не связан с Huawei. Протокол внутреннего клиентского API может измениться без предупреждения. См. [NOTICE](NOTICE).
+
+## Проверенные результаты
+
+- [Live protocol smoke](https://github.com/Basil-AS/appgallery-downloader/actions/runs/46978338946): AI Life / com.huawei.smarthome, C10406921, 17.0.4.316, storefront US, APK ZIP prefix confirmed for name search and cold exact package lookup.
+- [Verify web app](https://github.com/Basil-AS/appgallery-downloader/actions/runs/46978338818): 16/16 tests and build passed.
+- Full APK integrity smoke is available in Actions (one full APK download to a temporary directory; package/version, size, ZIP integrity and signing structure checked, no APK uploaded). A cryptographically valid signature is not by itself proof of a known publisher certificate.
+- Public Worker deployment remains a separate acceptance check.
