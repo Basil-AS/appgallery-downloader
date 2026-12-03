@@ -190,3 +190,15 @@ test("download rejects HTML and off-domain redirects before publishing bytes",as
     let count=0;const unsafe=createWorker(mockClient,undefined,async()=>{count++;return new Response(null,{status:302,headers:{Location:"https://evil.example/a.apk"}})});
     assert.equal((await call(unsafe,query)).status,502);assert.equal(count,1);
 });
+
+test("Huawei Russian CDN redirect is allowed; deceptive suffix and HTTP are not",async()=>{
+    const regional="https://appdl-drcn.dbankcdn.ru/dl/example.apk";
+    assert.equal(isTrustedApkUrl(regional),true);
+    assert.equal(isTrustedApkUrl("https://dbankcdn.ru.evil.example/a.apk"),false);
+    assert.equal(isTrustedApkUrl("http://appdl-drcn.dbankcdn.ru/a.apk"),false);
+    const bytes=new Uint8Array([80,75,3,4,10,20,30,40]);
+    const calls=[];
+    const worker=createWorker(mockClient,undefined,async(url)=>{calls.push(url);return calls.length===1?new Response(null,{status:302,headers:{Location:regional}}):new Response(bytes)});
+    const result=await call(worker,"/api/v1/download?id="+id+"&package="+pkg+"&version=1.2.3");
+    assert.equal(result.status,200);assert.deepEqual(new Uint8Array(await result.arrayBuffer()),bytes);assert.deepEqual(calls,[cdn,regional]);
+});
