@@ -7,18 +7,27 @@ function base() {
 async function request(path, params = {}, signal) {
     const url = new URL(path, base());
     for (const [key, value] of Object.entries(params)) if (value != null) url.searchParams.set(key, value);
-    const timeout = AbortSignal.timeout(60000);
-    let response;
-    try {
-        response = await fetch(url, { signal: signal ? AbortSignal.any([signal, timeout]) : timeout, cache: "no-store", referrerPolicy: "no-referrer", headers: { Accept: "application/json" } });
-    } catch (error) {
-        if (signal?.aborted) throw error;
-        throw new Error("Worker недоступен или превышено время ожидания. Проверьте deployment.");
+    let last;
+    for(let attempt=0;attempt<(path==="/api/health"?1:2);attempt++){
+        signal?.throwIfAborted();
+        const timeout=AbortSignal.timeout(path==="/api/health"?8000:45000);
+        let response;
+        try{
+            response=await fetch(url,{signal:signal?AbortSignal.any([signal,timeout]):timeout,cache:"no-store",referrerPolicy:"no-referrer",headers:{Accept:"application/json"}});
+            let data;
+            try{data=await response.json()}catch{const e=new Error("Некорректный ответ API (HTTP "+response.status+")");e.status=response.status===200?502:response.status;throw e}
+            if(!response.ok||!data?.ok){const e=new Error((data?.error?.code||response.status)+": "+(data?.error?.message||"Ошибка API"));e.status=response.status;e.code=data?.error?.code;throw e;}
+            return data;
+        }catch(error){
+            if(signal?.aborted)throw error;
+            last=error;
+            if(error.status&&![502,503,504].includes(error.status))throw error;
+            if(error.code==="RESPONSE_TOO_LARGE")throw error;
+            if(attempt===0&&path!=="/api/health")await new Promise(resolve=>setTimeout(resolve,300));
+        }
     }
-    let data;
-    try { data = await response.json(); } catch { throw new Error(`Некорректный ответ API (HTTP ${response.status})`); }
-    if (!response.ok || !data.ok) throw new Error(`${data.error?.code || response.status}: ${data.error?.message || "Ошибка API"}`);
-    return data;
+    if(last?.status)throw last;
+    throw new Error("Worker недоступен или превышено время ожидания. Повторите запрос.");
 }
 export function browserDownloadUrl(result) {
     const url=new URL("/api/v1/download",base());

@@ -250,3 +250,10 @@ test("invalid JSON retries once on the selected regional host, without relaxing 
     const malformed=createClient(async()=>new Response("<html>error</html>"),{region:"ru"});
     await assert.rejects(malformed.search(pkg),{code:"INVALID_RESPONSE",message:/HTML instead of JSON.*client.front2.*ru/});
 });
+
+test("exact search returns confirmed delivery availability without another details request",async()=>{
+    let calls=0;
+    const client={...mockClient,details:async()=>{calls++;return details}};
+    const r=await call(createWorker(client),"/api/v1/search?q="+pkg);
+    assert.equal(r.status,200);const d=await r.json();assert.equal(d.apps[0].packageName,pkg);assert.equal(d.downloadAvailable,true);assert.equal(calls,1);
+});

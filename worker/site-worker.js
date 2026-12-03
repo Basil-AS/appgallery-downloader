@@ -82,7 +82,7 @@ export function createWorker(defaultClient = null, makeClient = region => create
                 const q = parse(url.searchParams.get("q"));
                 if (q.kind === "id" || q.kind === "package") {
                     const detail = q.kind === "id" ? await client.details(q.value) : await exact(client, q.value);
-                    return success({ apps: [detail.app], storefront: detail.storefront, requestedRegion, serverRegion: detail.serverRegion ?? null, complete: true });
+                    return success({ apps: [detail.app], downloadAvailable: Boolean(detail.url && detail.app.versionName), storefront: detail.storefront, requestedRegion, serverRegion: detail.serverRegion ?? null, complete: true });
                 }
                 const result = await client.search(q.value);
                 const apps = q.kind === "prefix" ? result.apps.filter(a => a.packageName?.startsWith(q.value)) : result.apps;
