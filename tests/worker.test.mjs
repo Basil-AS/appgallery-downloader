@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { parseInput } from "../js/common.js";
 import { createClient, isTrustedApkUrl, parseSearch, parseDetails, ApiError } from "../worker/appgallery.js";
 import { createWorker } from "../worker/site-worker.js";
+import { rankRelevant, relevance } from "../worker/search-relevance.js";
 import { zipPrefix } from "../scripts/client.mjs";
 const id = "C10406921", pkg = "com.huawei.smarthome";
 const cdn = "https://appdlc-dre.hispace.dbankcloud.cn/dl/appdl/application/apk/a/example.apk?trackId=0";
@@ -256,4 +257,69 @@ test("exact search returns confirmed delivery availability without another detai
     const client={...mockClient,details:async()=>{calls++;return details}};
     const r=await call(createWorker(client),"/api/v1/search?q="+pkg);
     assert.equal(r.status,200);const d=await r.json();assert.equal(d.apps[0].packageName,pkg);assert.equal(d.downloadAvailable,true);assert.equal(calls,1);
+});
+
+test("RU, EU and Asia supply mobile country and network to handshake and subsequent requests; actual serviceZone is not fabricated",async()=>{
+    for(const [region,mcc,mnc,zone]of [["ru","250","01","RU"],["eu","262","01","DE"],["asia","525","01","SG"]]){
+        const calls=[];
+        const c=createClient(async(url,init)=>{
+            const b=Object.fromEntries(init.body);calls.push(b);
+            assert.equal(b.mcc,mcc);assert.equal(b.mnc,mnc);
+            if(b.method==="client.front2")return Response.json({sign:"fixture",serviceZone:zone});
+            if(b.method==="client.getTabDetail")return Response.json(fixture);
+            return Response.json({rtnCode:0,detailInfo:[info]});
+        },{region});
+        assert.equal((await c.search("AI Life")).storefront,zone);
+        assert.equal((await c.details(id)).storefront,zone);
+        assert.equal(calls.length,3);
+    }
+    const worker=createWorker(null,()=>({...mockClient,search:async()=>({apps:[details.app],storefront:"US",serverRegion:"ru"})}));
+    const data=await (await call(worker,"/api/v1/search?q=AI%20Life&region=ru")).json();
+    assert.equal(data.requestedStorefront,"RU");assert.equal(data.storefront,"US");assert.equal(data.storefrontMatches,false);
+});
+test("reject unrelated search recommendations, rank actual Cyrillic and Latin names and package tokens",()=>{
+    const apps=[
+        {appId:"C1",name:"VKIDGO",packageName:"com.iplayabc.vkidgo",description:"VK"},
+        {appId:"C2",name:"好看视频",packageName:"com.baidu.haokan",description:"ВКонтакте"},
+        {appId:"C3",name:"ВКонтакте: музыка, видео, чаты",packageName:"com.vkontakte.android"},
+        {appId:"C4",name:"VK Видео",packageName:"com.vk.vkvideo"},
+        {appId:"C5",name:"Яндекс Карты",packageName:"ru.yandex.yandexmaps"},
+        {appId:"C6",name:"2ГИС",packageName:"ru.dublgis.dgismobile"},
+        {appId:"C7",name:"Telegram",packageName:"org.telegram.messenger"},
+        {appId:"C8",name:"AI Life",packageName:"com.huawei.smarthome"},
+        {appId:"C9",name:"Life",packageName:"com.other.life"}
+    ];
+    for(const q of ["VK","ВК","ВКонтакте"])assert.deepEqual(new Set(rankRelevant(apps,q).map(a=>a.appId)),new Set(["C3","C4"]));
+    for(const q of ["Яндекс","Yandex"])assert.deepEqual(rankRelevant(apps,q).map(a=>a.appId),["C5"]);
+    for(const q of ["2ГИС","2GIS"])assert.deepEqual(rankRelevant(apps,q).map(a=>a.appId),["C6"]);
+    assert.deepEqual(rankRelevant(apps,"Telegram").map(a=>a.appId),["C7"]);
+    assert.deepEqual(rankRelevant(apps,"AI Life").map(a=>a.appId),["C8"]);
+    assert.equal(relevance(apps[1],"ВКонтакте"),0);
+});
+test("name lookup tries an alternate spelling only when upstream returns no relevant apps",async()=>{
+    const calls=[],vk={appId:"C101104117",name:"ВКонтакте",packageName:"com.vkontakte.android"};
+    const worker=createWorker({...mockClient,search:async q=>{calls.push(q);return {storefront:"RU",apps:q==="ВКонтакте"?[vk]:[{appId:"C1",name:"VKIDGO",packageName:"com.iplayabc.vkidgo"}]}}});
+    const result=await (await call(worker,"/api/v1/search?q=VK")).json();
+    assert.deepEqual(calls,["VK","ВКонтакте"]);
+    assert.deepEqual(result.apps,[vk]);
+});
+
+test("VK primary app is recovered even when short query returns related apps; exact package uses title hints",async()=>{
+    const vk={...details.app,appId:"C101104117",packageName:"com.vkontakte.android",name:"ВКонтакте: музыка, видео, чаты"};
+    const other={appId:"C2",packageName:"com.vk.gid",name:"VK Гид"};
+    const client={...mockClient,lookupPackage:async()=>null,search:async q=>({storefront:"RU",apps:q==="ВКонтакте"?[vk]:q==="VK"?[other]:[]}),details:async()=>({app:vk,url:cdn,storefront:"RU"})};
+    const worker=createWorker(client);
+    const name=await (await call(worker,"/api/v1/search?q=VK")).json();
+    assert.equal(name.apps[0].packageName,vk.packageName);assert.equal(name.apps.length,2);
+    const exact=await (await call(worker,"/api/v1/search?q="+vk.packageName)).json();
+    assert.equal(exact.apps[0].packageName,vk.packageName);
+});
+test("localized title or exact official package identity survives relevance filtering",()=>{
+    assert.equal(rankRelevant([{appId:"C123",name:"华为智慧生活",packageName:"com.huawei.smarthome"}],"AI Life").length,1);
+});
+test("Telegram name can fall back to verified exact package when text search returns only unrelated recommendations",async()=>{
+    const app={...details.app,appId:"C101184875",name:"Telegram",packageName:"org.telegram.messenger"};
+    const client={...mockClient,search:async()=>({apps:[{appId:"C2",name:"Other",packageName:"com.other.app"}],storefront:"RU"}),lookupPackage:async()=>app.appId,details:async()=>({app,url:cdn,storefront:"RU"})};
+    const result=await (await call(createWorker(client),"/api/v1/search?q=Telegram")).json();
+    assert.deepEqual(result.apps,[app]);
 });

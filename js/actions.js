@@ -1,14 +1,14 @@
-import { api } from "../api-patch.js?v=20261203-7";
+import { api } from "../api-patch.js?v=20261203-8";
 import { parseInput } from "./common.js";
-import { renderResults, renderDetails, renderDelivery } from "./render.js?v=20261203-7";
+import { renderResults, renderDetails, renderDelivery } from "./render.js?v=20261203-8";
 export function setup(dom) {
     let controller, sequence = 0;
     const region = () => dom.region?.value || "auto";
     function updateRegion(data) {
         if (dom.regionInfo) {
-            const requested=(data.requestedRegion||region()).toUpperCase();
-            const mismatch=["RU","CN"].includes(requested)&&data.storefront!==requested;
-            dom.regionInfo.textContent = "Сервер: " + (data.serverRegion?.toUpperCase() || "—") + " · Страна каталога: " + (data.storefront || "не определена") + (mismatch ? " · Страна "+requested+" не подтверждена Huawei" : "");
+            const requested=data.requestedStorefront||({ru:"RU",eu:"DE",cn:"CN",asia:"SG"})[data.requestedRegion||region()];
+            const mismatch=Boolean(requested&&data.storefront!==requested);
+            dom.regionInfo.textContent = "Сервер: " + (data.serverRegion?.toUpperCase() || "—") + " · Страна каталога: " + (data.storefront || "не определена") + (mismatch ? " · Запрошена "+requested+", но Huawei не подтвердила эту страну" : "");
         }
     }
     function begin() { controller?.abort(); controller = new AbortController(); return { signal: controller.signal, sequence: ++sequence }; }
@@ -38,7 +38,7 @@ export function setup(dom) {
             const selectedRegion = region();
             const query = parseInput(dom.input.value); const data = await api.search(query.value, task.signal, selectedRegion);
             if (!current(task)) return;
-            dom.status.textContent = `Найдено: ${data.apps.length}. Storefront: ${data.storefront || "не указан"}.${data.complete ? "" : " Выдача ограничена кандидатами Huawei."}`;
+            dom.status.textContent = data.apps.length ? `Найдено: ${data.apps.length}. Каталог: ${data.storefront || "не указан"}.${data.complete ? "" : " Выдача ограничена поиском Huawei."}` : `Релевантных приложений нет в каталоге ${data.storefront || "с неустановленной страной"}.${data.filteredCount ? " Посторонние рекомендации исключены." : ""}`;
             updateRegion(data);
             renderResults(dom.results, data.apps, app => select(app, selectedRegion));
             if (data.apps.length === 1 && ["id", "package"].includes(query.kind)) await select(data.apps[0], selectedRegion, typeof data.downloadAvailable==="boolean"?{...data,app:data.apps[0]}:null);

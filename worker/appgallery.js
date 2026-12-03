@@ -3,13 +3,16 @@ import { APP_ID_RE, PACKAGE_RE, storeUrl } from "../js/common.js";
 // Independent client implementation; public protocol reference in NOTICE.
 const API_PATH = "/hwmarket/api/clientApi";
 const HOSTS = Object.freeze({ EU: "store-dre.hispace.dbankcloud.com", RU: "store-drru.hispace.dbankcloud.ru", CN: "store-drcn.hispace.dbankcloud.com", ASIA: "store-dra.hispace.dbankcloud.com" });
-// Regional server routing is not equivalent to changing the Huawei account country.
+// Explicit anonymous device profiles. MCC/MNC are sent both in client.front2
+// and in every subsequent search/details request. The server's returned
+// serviceZone remains authoritative; never invent the effective country.
+const profile=(host,country,fields)=>Object.freeze({host,country,fields:Object.freeze(fields)});
 export const REGION_PROFILES = Object.freeze({
     auto: null,
-    eu: Object.freeze({host:HOSTS.EU,fields:{}}),
-    ru: Object.freeze({host:HOSTS.RU,fields:{locale:"ru_RU",serviceZone:"RU"}}),
-    cn: Object.freeze({host:HOSTS.CN,fields:{locale:"zh_CN",serviceZone:"CN"}}),
-    asia: Object.freeze({host:HOSTS.ASIA,fields:{locale:"en_IN"}})
+    eu: profile(HOSTS.EU,"DE",{locale:"en_US",mcc:"262",mnc:"01"}),
+    ru: profile(HOSTS.RU,"RU",{locale:"ru_RU",mcc:"250",mnc:"01"}),
+    cn: profile(HOSTS.CN,"CN",{locale:"zh_CN",serviceZone:"CN"}),
+    asia: profile(HOSTS.ASIA,"SG",{locale:"en_US",mcc:"525",mnc:"01"})
 });
 const serverRegion = host => Object.keys(HOSTS).find(key=>HOSTS[key]===host)?.toLowerCase() || null;
 const ASIA_ZONES = new Set("AE AF AG AI AM AO AQ AR AS AW AZ BB BD BF BH BI BJ BL BM BN BO BR BS BT BV BW BY BZ CC CD CF CG CI CK CL CM CO CR CU CV CX DJ DM DO DZ EC EG EH ER ET FJ FK FM GA GD GE GF GH GI GL GM GN GP GQ GS GT GU GW GY HK HM HN HT ID IN IO IQ IR JM JO JP KE KG KH KI KM KN KP KR KW KY KZ LA LB LC LK LR LS LY MA MG MH ML MM MN MO MP MQ MR MS MU MV MW MX MY MZ NA NC NF NG NI NP NR NU OM PA PE PF PG PH PK PN PR PS PW PY QA RE RW SA SB SC SD SG SH SL SN SO SR SS ST SV SZ TC TD TF TG TH TJ TK TL TM TN TO TT TV TW TZ UG UY UZ VE VG VI VN VU WF WS YE YT ZA ZM ZW".split(" "));
