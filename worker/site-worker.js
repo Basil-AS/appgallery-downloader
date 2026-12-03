@@ -92,18 +92,28 @@ export function createWorker(defaultClient = null, makeClient = region => create
                     ? candidate.search(q.value)
                     : searchRelevant(candidate,q.value,pkg=>exact(candidate,pkg));
                 let result, lookupRegion=requestedRegion, fallbackReason=null;
+                const transientCodes=new Set(["INVALID_RESPONSE","UPSTREAM_UNAVAILABLE","UPSTREAM_REJECTED","SESSION_UNAVAILABLE"]);
                 try {
                     result=await runSearch(client);
                 } catch (error) {
                     // The RU Huawei client API sometimes truncates client.front2 before a
                     // session can be created. Search can use another REAL catalog, but
                     // metadata and subsequent details must never pretend it was RU.
-                    const transient=["INVALID_RESPONSE","UPSTREAM_UNAVAILABLE","UPSTREAM_REJECTED","SESSION_UNAVAILABLE"].includes(error?.code);
+                    const transient=transientCodes.has(error?.code);
                     if (requestedRegion!=="ru" || !transient) throw error;
-                    const alternative=getClient("eu");
-                    result=await runSearch(alternative);
-                    lookupRegion="eu";
                     fallbackReason=error.code;
+                    let fallbackError=error;
+                    for (const candidateRegion of ["eu","asia"]) {
+                        try {
+                            result=await runSearch(getClient(candidateRegion));
+                            lookupRegion=candidateRegion;
+                            break;
+                        } catch (candidateError) {
+                            if (!transientCodes.has(candidateError?.code)) throw candidateError;
+                            fallbackError=candidateError;
+                        }
+                    }
+                    if (!result) throw fallbackError;
                 }
                 const apps = q.kind === "prefix" ? result.apps.filter(a => a.packageName?.startsWith(q.value)) : result.apps;
                 return success({ apps, storefront: result.storefront, requestedRegion, serverRegion: result.serverRegion ?? null, lookupRegion, ...(fallbackReason?{fallbackReason}:{}), complete: false, upstreamCount: result.upstreamCount??result.apps.length, filteredCount: result.filteredCount??result.apps.length-apps.length });
