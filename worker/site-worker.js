@@ -1,6 +1,6 @@
 import { parseInput, APP_ID_RE, PACKAGE_RE, FAMILY_VERSION } from "../js/common.js";
 import { ApiError, createClient, REGION_PROFILES, isTrustedApkUrl } from "./appgallery.js";
-import { searchRelevant } from "./search-relevance.js";
+import { searchRelevant, packageHints } from "./search-relevance.js";
 const DEFAULT_ORIGINS = ["https://basil-as.github.io", "http://localhost:8000", "http://localhost:8080", "http://127.0.0.1:8000", "http://127.0.0.1:8080"];
 const API_VERSION = "1";
 const capabilities = { search: true, exactPackage: true, prefixCandidates: true, appId: true, apk: true, splits: false, abiSelection: false, versionHistory: false, regionSelection: true, regionSelectionMode: "server" };
@@ -34,7 +34,7 @@ async function exact(client, pkg) {
     }
     const last=pkg.split(".").at(-1);
     const words=last.replace(/([a-z0-9])([A-Z])/g,"$1 $2").replace(/[_-]+/g," ").trim();
-    const queries=[pkg,...(words.length>=3&&words!==pkg?[words]:[])];
+    const queries=[...new Set([pkg,...(words.length>=3&&words!==pkg?[words]:[]),...packageHints(pkg)])];
     for(const query of queries){
         let result;
         try{result=await client.search(query);}
@@ -88,7 +88,7 @@ export function createWorker(defaultClient = null, makeClient = region => create
                     const detail = q.kind === "id" ? await client.details(q.value) : await exact(client, q.value);
                     return success({ apps: [detail.app], downloadAvailable: Boolean(detail.url && detail.app.versionName), storefront: detail.storefront, requestedRegion, serverRegion: detail.serverRegion ?? null, complete: true });
                 }
-                const result = q.kind === "prefix" ? await client.search(q.value) : await searchRelevant(client,q.value);
+                const result = q.kind === "prefix" ? await client.search(q.value) : await searchRelevant(client,q.value,pkg=>exact(client,pkg));
                 const apps = q.kind === "prefix" ? result.apps.filter(a => a.packageName?.startsWith(q.value)) : result.apps;
                 return success({ apps, storefront: result.storefront, requestedRegion, serverRegion: result.serverRegion ?? null, complete: false, upstreamCount: result.upstreamCount??result.apps.length, filteredCount: result.filteredCount??result.apps.length-apps.length });
             }

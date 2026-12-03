@@ -303,3 +303,23 @@ test("name lookup tries an alternate spelling only when upstream returns no rele
     assert.deepEqual(calls,["VK","ВКонтакте"]);
     assert.deepEqual(result.apps,[vk]);
 });
+
+test("VK primary app is recovered even when short query returns related apps; exact package uses title hints",async()=>{
+    const vk={...details.app,appId:"C101104117",packageName:"com.vkontakte.android",name:"ВКонтакте: музыка, видео, чаты"};
+    const other={appId:"C2",packageName:"com.vk.gid",name:"VK Гид"};
+    const client={...mockClient,lookupPackage:async()=>null,search:async q=>({storefront:"RU",apps:q==="ВКонтакте"?[vk]:q==="VK"?[other]:[]}),details:async()=>({app:vk,url:cdn,storefront:"RU"})};
+    const worker=createWorker(client);
+    const name=await (await call(worker,"/api/v1/search?q=VK")).json();
+    assert.equal(name.apps[0].packageName,vk.packageName);assert.equal(name.apps.length,2);
+    const exact=await (await call(worker,"/api/v1/search?q="+vk.packageName)).json();
+    assert.equal(exact.apps[0].packageName,vk.packageName);
+});
+test("localized title or exact official package identity survives relevance filtering",()=>{
+    assert.equal(rankRelevant([{appId:"C123",name:"华为智慧生活",packageName:"com.huawei.smarthome"}],"AI Life").length,1);
+});
+test("Telegram name can fall back to verified exact package when text search returns only unrelated recommendations",async()=>{
+    const app={...details.app,appId:"C101184875",name:"Telegram",packageName:"org.telegram.messenger"};
+    const client={...mockClient,search:async()=>({apps:[{appId:"C2",name:"Other",packageName:"com.other.app"}],storefront:"RU"}),lookupPackage:async()=>app.appId,details:async()=>({app,url:cdn,storefront:"RU"})};
+    const result=await (await call(createWorker(client),"/api/v1/search?q=Telegram")).json();
+    assert.deepEqual(result.apps,[app]);
+});

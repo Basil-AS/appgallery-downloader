@@ -4,9 +4,30 @@
 const CYR=Object.freeze({а:"a",б:"b",в:"v",г:"g",д:"d",е:"e",ё:"e",ж:"zh",з:"z",и:"i",й:"y",к:"k",л:"l",м:"m",н:"n",о:"o",п:"p",р:"r",с:"s",т:"t",у:"u",ф:"f",х:"kh",ц:"ts",ч:"ch",ш:"sh",щ:"shch",ъ:"",ы:"y",ь:"",э:"e",ю:"yu",я:"ya"});
 const plain=value=>String(value??"").normalize("NFKC").toLowerCase().replace(/[\u0400-\u04ff]/g,c=>CYR[c]??c).normalize("NFKD").replace(/\p{M}/gu,"");
 const words=value=>plain(value).match(/[\p{L}\p{N}]+/gu)||[];
+// Search hints are not catalog entries: every result must come from Huawei
+// and exact lookups confirm its package on the requested server.
+const hints = Object.freeze({
+    "com.vkontakte.android":["ВКонтакте","VK"],
+    "ru.yandex.yandexmaps":["Яндекс Карты","Yandex Maps"],
+    "ru.yandex.searchplugin":["Яндекс Старт","Yandex Start","Яндекс"],
+    "com.yandex.browser":["Яндекс Браузер","Yandex Browser"],
+    "com.yandex.searchapp":["Яндекс с Алисой","Yandex with Alice"],
+    "org.telegram.messenger":["Telegram","Телеграм"],
+    "ru.dublgis.dgismobile":["2ГИС","2GIS"],
+    "com.huawei.smarthome":["AI Life","智慧生活"],
+    "com.huawei.health":["Huawei Health","运动健康"]
+});
+export const packageHints = pkg => Object.hasOwn(hints,pkg)?hints[pkg]:[];
+function primaryPackage(query){
+    const key=words(query).join(" ");
+    for(const [pkg,names] of Object.entries(hints)){
+        if(names.some(name=>words(name).join(" ")===key)&&key!=="yandeks"&&key!=="yandex")return pkg;
+    }
+    return key==="vk"||key==="vkontakte"?"com.vkontakte.android":null;
+}
 const aliases=Object.freeze({vk:["vk","vkontakte"],vkontakte:["vk","vkontakte"],yandex:["yandex","yandeks"],yandeks:["yandex","yandeks"],"2gis":["2gis","dgis","dublgis"]});
 function wordMatch(hay,needle){
-    const choices=aliases[needle]||[needle];
+    const choices=Object.hasOwn(aliases,needle)?aliases[needle]:[needle];
     for(const word of choices){
         if(hay===word)return 3;
         if(word.length>=4&&hay.startsWith(word))return 2;
@@ -17,6 +38,7 @@ function wordMatch(hay,needle){
 export function relevance(app,query){
     const q=words(query), name=words(app.name), pkg=words(app.packageName);
     if(!q.length||!app.appId)return 0;
+    if(app.packageName===primaryPackage(query))return 2000;
     let score=0;
     for(const term of q){
         const title=Math.max(0,...name.map(word=>wordMatch(word,term)));
@@ -38,12 +60,32 @@ export function alternateQuery(query){
     return variants[key]&&plain(variants[key])!==plain(query)?variants[key]:
         variants[key]&&variants[key].toLowerCase()!==query.toLowerCase()?variants[key]:null;
 }
-export async function searchRelevant(client,query){
+export async function searchRelevant(client,query,resolveExact){
     const initial=await client.search(query);
-    let apps=rankRelevant(initial.apps,query);
-    const alt=alternateQuery(query);
-    if(apps.length||!alt)return {...initial,apps,upstreamCount:initial.apps.length,filteredCount:initial.apps.length-apps.length};
-    const fallback=await client.search(alt);
-    apps=rankRelevant(fallback.apps,query);
-    return {...fallback,apps,upstreamCount:fallback.apps.length,filteredCount:fallback.apps.length-apps.length};
+    let all=[...initial.apps],rawCount=all.length;
+    const primary=primaryPackage(query),alt=alternateQuery(query);
+    const hasPrimary=()=>primary&&all.some(a=>a.packageName===primary);
+    const extra=alt||packageHints(primary).find(name=>name.toLowerCase()!==query.toLowerCase());
+    if(extra&&(primary?!hasPrimary():!rankRelevant(all,query).length)){
+        try {
+            const fallback=await client.search(extra);
+            if(fallback.storefront===initial.storefront){
+                rawCount+=fallback.apps.length;
+                all.push(...fallback.apps);
+            }
+        } catch(error) {
+            if(!rankRelevant(all,query).length||error.code==="RATE_LIMITED")throw error;
+        }
+    }
+    if(primary&&!hasPrimary()&&resolveExact){
+        try {
+            const detail=await resolveExact(primary);
+            if(detail.storefront===initial.storefront){all.push(detail.app);rawCount++;}
+        }catch(error){
+            if(!["NOT_FOUND","PACKAGE_MISMATCH","DELIVERY_UNAVAILABLE"].includes(error.code)&&!rankRelevant(all,query).length)throw error;
+        }
+    }
+    const unique=[...new Map(all.map(app=>[app.appId,app])).values()];
+    const apps=rankRelevant(unique,query);
+    return {...initial,apps,upstreamCount:rawCount,filteredCount:unique.length-apps.length};
 }
