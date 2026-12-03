@@ -203,3 +203,50 @@ test("transient Huawei connection failure retries on the same selected server",a
     },{region:"cn"});
     const result=await client.search("AI Life");assert.equal(result.serverRegion,"cn");assert.equal(result.storefront,"CN");assert.equal(calls,3);
 });
+
+test("exact package is confirmed through official package link without depending on regional text search",async()=>{
+    const healthId="C10414141",healthPkg="com.huawei.health",regions=["ru","cn","asia","eu","auto"];
+    const trace=[];
+    const worker=createWorker(null,region=>({
+        lookupPackage:async q=>{assert.equal(q,healthPkg);trace.push([region,"link"]);return healthId},
+        search:async()=>{throw new Error("Text search must not be used when official lookup works")},
+        details:async id=>{assert.equal(id,healthId);trace.push([region,"details"]);return {app:{appId:id,packageName:healthPkg,versionName:"17.0.10.330",versionCode:123,size:289312394},url:cdn,storefront:region==="cn"?"CN":"US",serverRegion:region}}
+    }));
+    for(const region of regions){
+        for(const [path,key]of [["/api/v1/search?q=","apps"],["/api/v1/details?package=","app"],["/api/v1/resolve?package=","app"]]){
+            const r=await call(worker,path+healthPkg+"&region="+region);assert.equal(r.status,200);const d=await r.json();assert.equal((key==="apps"?d.apps[0]:d.app).packageName,healthPkg);assert.equal(d.requestedRegion,region);assert.equal(d.storefront,region==="cn"?"CN":"US");
+        }
+    }
+    assert.equal(trace.length,30);
+});
+test("official package link is only a candidate, not permission to return a different app",async()=>{
+    const client={...mockClient,lookupPackage:async()=>"C999",details:async candidate=>candidate==="C999"?{...details,app:{...details.app,packageName:"org.wrong.app"}}:details};
+    const r=await call(createWorker(client),"/api/v1/resolve?package="+pkg);assert.equal(r.status,200);assert.equal((await r.json()).app.packageName,pkg);
+    const wrong={...client,search:async()=>({apps:[]})};
+    assert.equal((await call(createWorker(wrong),"/api/v1/search?q="+pkg)).status,409);
+});
+test("exact lookup falls back after invalid full-package search, but does not hide upstream errors or rate limits",async()=>{
+    const broken={...mockClient,lookupPackage:async()=>null,search:async q=>{if(q===pkg)throw new ApiError("INVALID_RESPONSE","bad JSON");return {apps:[details.app]}}};
+    assert.equal((await call(createWorker(broken),"/api/v1/search?q="+pkg)).status,200);
+    const down={...broken,search:async()=>{throw new ApiError("INVALID_RESPONSE","bad JSON")}};
+    const r=await call(createWorker(down),"/api/v1/search?q="+pkg);assert.equal(r.status,502);assert.equal((await r.json()).error.code,"INVALID_RESPONSE");
+    const limited={...broken,search:async()=>{throw new ApiError("RATE_LIMITED","limit",429)}};
+    assert.equal((await call(createWorker(limited),"/api/v1/search?q="+pkg)).status,429);
+});
+test("invalid JSON retries once on the selected regional host, without relaxing the byte limit",async()=>{
+    for(const response of ["<html>temporary error</html>","", '{"rtnCode":', "[]"]){
+        let requests=0;
+        const c=createClient(async(url,init)=>{
+            assert.match(String(url),/store-drru/);assert.equal(init.headers["Accept-Encoding"],"identity");
+            const method=init.body.get("method");
+            if(method==="client.front2")return Response.json({sign:"fixture",serviceZone:"US"});
+            requests++;return requests===1?new Response(response):Response.json(fixture);
+        },{region:"ru"});
+        const result=await c.search(pkg);assert.equal(result.serverRegion,"ru");assert.equal(result.storefront,"US");assert.equal(requests,2);
+    }
+    let count=0;
+    const oversized=createClient(async()=>{count++;return new Response(" ".repeat(2*1024*1024+1))},{region:"ru"});
+    await assert.rejects(oversized.search(pkg),{code:"RESPONSE_TOO_LARGE"});assert.equal(count,1);
+    const malformed=createClient(async()=>new Response("<html>error</html>"),{region:"ru"});
+    await assert.rejects(malformed.search(pkg),{code:"INVALID_RESPONSE",message:/HTML instead of JSON.*client.front2.*ru/});
+});

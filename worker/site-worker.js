@@ -15,26 +15,39 @@ function failure(error, headers) { const known = error instanceof ApiError; retu
 function bad(message) { return new ApiError("INVALID_INPUT", message, 400); }
 function parse(value) { try { return parseInput(value); } catch (error) { throw bad(error.message); } }
 async function exact(client, pkg) {
-    const result = await client.search(pkg);
-    const matches = result.apps.filter(a => a.packageName === pkg);
-    if (matches.length > 1) throw new ApiError("AMBIGUOUS", "Multiple AppGallery IDs match package", 409);
-    let id = matches[0]?.appId ?? await client.lookupPackage(pkg);
-    // AppGallery text search is not an exact package lookup. Try bounded package-token candidates
-    // only after the documented package link fails; never resolve a non-matching package.
-    if (!id) {
-        const last=pkg.split(".").at(-1);
-        const words=last.replace(/([a-z0-9])([A-Z])/g,"$1 $2").replace(/[_-]+/g," ").trim();
-        if(words.length>=3&&words!==pkg){
-            const candidate=await client.search(words);
-            const found=candidate.apps.filter(a=>a.packageName===pkg);
-            if(found.length>1)throw new ApiError("AMBIGUOUS","Multiple AppGallery IDs match package",409);
-            id=found[0]?.appId;
+    // Official package links identify a candidate independently of regional text-search ranking.
+    // Always verify package identity using the SAME selected regional client's details endpoint.
+    const linked=await client.lookupPackage(pkg);
+    let mismatch=null,searchFailure=null;
+    async function confirm(id){
+        const detail=await client.details(id);
+        if(detail.app.packageName!==pkg)throw new ApiError("PACKAGE_MISMATCH","AppGallery returned a different package",409);
+        return detail;
+    }
+    if(linked){
+        try{return await confirm(linked)}
+        catch(error){
+            if(!["NOT_FOUND","PACKAGE_MISMATCH"].includes(error.code))throw error;
+            mismatch=error;
         }
     }
-    if (!id) throw new ApiError("NOT_FOUND", "Exact package not found in current storefront", 404);
-    const detail = await client.details(id);
-    if (detail.app.packageName !== pkg) throw new ApiError("PACKAGE_MISMATCH", "AppGallery returned a different package", 409);
-    return detail;
+    const last=pkg.split(".").at(-1);
+    const words=last.replace(/([a-z0-9])([A-Z])/g,"$1 $2").replace(/[_-]+/g," ").trim();
+    const queries=[pkg,...(words.length>=3&&words!==pkg?[words]:[])];
+    for(const query of queries){
+        let result;
+        try{result=await client.search(query);}
+        catch(error){
+            if(!["INVALID_RESPONSE","UPSTREAM_UNAVAILABLE","UPSTREAM_REJECTED","SESSION_UNAVAILABLE","RESPONSE_TOO_LARGE"].includes(error.code))throw error;
+            searchFailure??=error;continue;
+        }
+        const matches=[...new Set(result.apps.filter(a=>a.packageName===pkg).map(a=>a.appId))];
+        if(matches.length>1)throw new ApiError("AMBIGUOUS","Multiple AppGallery IDs match package",409);
+        if(matches.length===1)return confirm(matches[0]);
+    }
+    if(searchFailure)throw searchFailure;
+    if(mismatch?.code==="PACKAGE_MISMATCH")throw mismatch;
+    throw new ApiError("NOT_FOUND","Exact package not found in current storefront",404);
 }
 // Production requests own their I/O context and anonymous client handshake.
 // Large binaries are delivered by the official Huawei CDN, not through a Worker.
@@ -57,7 +70,7 @@ export function createWorker(defaultClient = null, makeClient = region => create
         if (request.method !== "GET") return failure(new ApiError("METHOD_NOT_ALLOWED", "Use GET", 405), { ...headers, Allow: "GET, OPTIONS" });
         const success = payload => json({ ok: true, store: "appgallery", apiVersion: API_VERSION, ...payload }, 200, headers);
         try {
-            if (url.pathname === "/api/health") return success({ familyVersion: FAMILY_VERSION, adapter: "hispace-client", configured: true, upstreamChecked: false, capabilities, regions: Object.keys(REGION_PROFILES), regionTransport: "request-scoped-v5", browserDownload: true, browserDownloadMode: "cdn-redirect" });
+            if (url.pathname === "/api/health") return success({ familyVersion: FAMILY_VERSION, adapter: "hispace-client", configured: true, upstreamChecked: false, capabilities, regions: Object.keys(REGION_PROFILES), regionTransport: "request-scoped-v6", browserDownload: true, browserDownloadMode: "cdn-redirect" });
             if (!["/api/v1/search", "/api/v1/details", "/api/v1/resolve", "/api/v1/download"].includes(url.pathname)) throw new ApiError("NOT_FOUND", "Unknown endpoint", 404);
             if (env.API_RATE_LIMITER) {
                 const { success: allowed } = await env.API_RATE_LIMITER.limit({ key: request.headers.get("CF-Connecting-IP") || "unknown" });

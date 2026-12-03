@@ -78,7 +78,7 @@ async function boundedText(response, limit) {
             const { done, value } = await reader.read();
             if (done) return output + decoder.decode();
             size += value.byteLength;
-            if (size > limit) { await reader.cancel(); throw new ApiError("INVALID_RESPONSE", "Upstream response exceeds limit"); }
+            if (size > limit) { await reader.cancel(); throw new ApiError("RESPONSE_TOO_LARGE", "AppGallery response exceeds the configured byte limit"); }
             output += decoder.decode(value, { stream: true });
         }
     } finally { reader.releaseLock(); }
@@ -90,23 +90,45 @@ export function createClient(fetcher = fetch, { region = "auto" } = {}) {
     let session = null, pending = null;
     const knownPackages = new Map();
     async function post(host, params) {
+        const method=params.method;
         const body = new URLSearchParams(Object.entries(params).sort(([a],[b]) => a < b ? -1 : a > b ? 1 : 0));
-        let response;
+        let failure;
         for (let attempt=0;attempt<2;attempt++) {
+            let response;
             try {
-                response = await fetcher(`https://${host}${API_PATH}`, { method: "POST", headers: { "User-Agent": CLIENT.userAgent, Accept: "application/json", "Content-Type": "application/x-www-form-urlencoded" }, body, redirect: "manual", signal: AbortSignal.timeout(12000) });
-                if (![502,503,504].includes(response.status)||attempt===1)break;
-                await response.body?.cancel();
-            } catch { if(attempt===1)throw new ApiError("UPSTREAM_UNAVAILABLE", "AppGallery connection failed"); }
-            await new Promise(resolve=>setTimeout(resolve,200));
+                response = await fetcher(`https://${host}${API_PATH}`, { method: "POST", headers: { "User-Agent": CLIENT.userAgent, Accept: "application/json", "Accept-Encoding": "identity", "Content-Type": "application/x-www-form-urlencoded" }, body, redirect: "manual", signal: AbortSignal.timeout(12000) });
+            } catch {
+                failure=new ApiError("UPSTREAM_UNAVAILABLE","AppGallery connection failed ("+method+")");
+            }
+            if(response){
+                if(response.status===429){await response.body?.cancel();throw new ApiError("RATE_LIMITED","AppGallery rate limit",429);}
+                if(!response.ok){
+                    await response.body?.cancel();
+                    failure=new ApiError("UPSTREAM_UNAVAILABLE","AppGallery HTTP "+response.status+" ("+method+")");
+                    if(![502,503,504].includes(response.status))throw failure;
+                }else{
+                    let data,kind;
+                    try{
+                        const raw=await boundedText(response,2*1024*1024);
+                        const trimmed=raw.trim();
+                        if(!trimmed)kind="empty response";
+                        else if(trimmed.startsWith("<"))kind="HTML instead of JSON";
+                        else{
+                            try{data=JSON.parse(trimmed);}catch{kind="malformed JSON";}
+                            if(!kind&&(!data||typeof data!=="object"||Array.isArray(data)))kind="unexpected JSON structure";
+                        }
+                    }catch(error){
+                        if(error instanceof ApiError&&error.code==="RESPONSE_TOO_LARGE")throw error;
+                        kind="interrupted response";
+                    }
+                    if(!kind)return data;
+                    failure=new ApiError("INVALID_RESPONSE","AppGallery "+kind+" ("+method+", "+serverRegion(host)+")");
+                    console.warn(JSON.stringify({event:"appgallery_invalid_response",method,serverRegion:serverRegion(host),kind,attempt:attempt+1}));
+                }
+            }
+            if(attempt===0)await new Promise(resolve=>setTimeout(resolve,200));
         }
-        if (response.status === 429) { await response.body?.cancel(); throw new ApiError("RATE_LIMITED", "AppGallery rate limit", 429); }
-        if (!response.ok) { await response.body?.cancel(); throw new ApiError("UPSTREAM_UNAVAILABLE", `AppGallery HTTP ${response.status}`); }
-        let data;
-        try { data = JSON.parse(await boundedText(response, 2 * 1024 * 1024)); }
-        catch { throw new ApiError("INVALID_RESPONSE", "AppGallery did not return valid bounded JSON"); }
-        if (!data || typeof data !== "object" || Array.isArray(data)) throw new ApiError("INVALID_RESPONSE", "Invalid AppGallery response");
-        return data;
+        throw failure;
     }
     const front = (host, id, needZone) => post(host, { ...common(id), method: "client.front2", version: CLIENT.version, versionCode: CLIENT.versionCode, packageName: "com.huawei.appmarket", zone: "1", phoneType: "Pixel 8 Pro", firmwareVersion: "16", isFirstLaunch: "1", oobe: "0", needServiceZone: String(needZone), ...fields });
     async function establish(forceRegional = false) {

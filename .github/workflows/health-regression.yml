@@ -1,0 +1,29 @@
+name: Huawei Health exact regional lookup
+on:
+  pull_request:
+    branches: [master]
+    paths: ['worker/**','scripts/health-regression.mjs','.github/workflows/health-regression.yml']
+  push:
+    branches: [master]
+    paths: ['worker/**','scripts/health-regression.mjs','.github/workflows/health-regression.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  health:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        region: [ru, eu, cn, asia, auto]
+    env:
+      APPGALLERY_REGION: ${{ matrix.region }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - run: node scripts/health-regression.mjs
+      - if: github.event_name != 'pull_request'
+        run: node scripts/health-regression.mjs --production
