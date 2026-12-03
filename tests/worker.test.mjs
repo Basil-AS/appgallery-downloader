@@ -9,8 +9,6 @@ const cdn = "https://appdlc-dre.hispace.dbankcloud.cn/dl/appdl/application/apk/a
 const info = { appid: id, package: pkg, name: "AI Life", versionName: "1.2.3", versionCode: "123", size: "1024", url: cdn };
 const fixture = { rtnCode: 0, layoutData: [{ dataList: [{ appInfo: info }, { appInfo: info }, { appInfo: { appid: "C2", name: "Other", package: "org.example.other" } }] }] };
 const details = parseDetails({ detailInfo: [info] }, id);
-const mockZip=()=>{const b=new Uint8Array(30);b.set([80,75,3,4,10,20,30,40]);b.set([80,75,5,6],8);return b};
-const downloadClient=bytes=>({...mockClient,details:async()=>({...details,app:{...details.app,size:bytes.length}})});
 const mockClient = { search: async () => ({ apps: parseSearch(fixture), storefront: "RU" }), details: async () => ({ ...details, storefront: "RU" }), lookupPackage: async () => id };
 const call = (worker, path, init) => worker.fetch(new Request(`https://appgallery.example${path}`, init), {});
 test("parse query, C-ID, links and strict prefix", () => {
@@ -173,41 +171,35 @@ test("each production request owns its regional client, including concurrent inv
     for(let i=0;i<regions.length;i++){assert.equal(responses[i].status,200);const data=await responses[i].json();assert.equal(data.requestedRegion,regions[i]);assert.equal(data.serverRegion,regions[i]);}
     assert.deepEqual(seen.map(s=>s.region),regions);assert.ok(seen.every(s=>s.requests===1));
 });
-test("browser download streams exact APK bytes with attachment and validates identity/version",async()=>{
-    const bytes=mockZip();
-    let calls=0;
-    const worker=createWorker(downloadClient(bytes),undefined,async(url)=>{calls++;assert.equal(url,cdn);return new Response(bytes)});
+test("browser download redirects to freshly resolved official CDN, pinned package and version",async()=>{
+    const worker=createWorker(mockClient);
     const query="/api/v1/download?id="+id+"&package="+pkg+"&version=1.2.3&versionCode=123";
     const r=await call(worker,query);
-    assert.equal(r.status,200);assert.match(r.headers.get("content-disposition"),/attachment; filename="com\.huawei\.smarthome-1\.2\.3-123\.apk"/);
-    assert.deepEqual(new Uint8Array(await r.arrayBuffer()),bytes);
+    assert.equal(r.status,302);assert.equal(r.headers.get("location"),cdn);
+    assert.equal(r.headers.get("cache-control"),"no-store");
     assert.equal((await call(worker,query.replace("1.2.3","1.2.4"))).status,409);
     assert.equal((await call(worker,query.replace(pkg,"com.other.app"))).status,409);
-    assert.equal(calls,1);
+    assert.equal((await call(worker,query.replace("&version=1.2.3",""))).status,400);
 });
-test("download rejects HTML and off-domain redirects before publishing bytes",async()=>{
-    const query="/api/v1/download?id="+id+"&package="+pkg+"&version=1.2.3";
-    const html=createWorker(mockClient,undefined,async()=>new Response("<html>error</html>"));
-    assert.equal((await call(html,query)).status,502);
-    let count=0;const unsafe=createWorker(mockClient,undefined,async()=>{count++;return new Response(null,{status:302,headers:{Location:"https://evil.example/a.apk"}})});
-    assert.equal((await call(unsafe,query)).status,502);assert.equal(count,1);
-});
-
-test("Huawei Russian CDN redirect is allowed; deceptive suffix and HTTP are not",async()=>{
+test("browser redirect accepts Huawei RU CDN, rejects foreign destinations",async()=>{
     const regional="https://appdl-drcn.dbankcdn.ru/dl/example.apk";
     assert.equal(isTrustedApkUrl(regional),true);
     assert.equal(isTrustedApkUrl("https://dbankcdn.ru.evil.example/a.apk"),false);
     assert.equal(isTrustedApkUrl("http://appdl-drcn.dbankcdn.ru/a.apk"),false);
-    const bytes=mockZip();
-    const calls=[];
-    const worker=createWorker(downloadClient(bytes),undefined,async(url)=>{calls.push(url);return calls.length===1?new Response(null,{status:302,headers:{Location:regional}}):new Response(bytes)});
-    const result=await call(worker,"/api/v1/download?id="+id+"&package="+pkg+"&version=1.2.3");
-    assert.equal(result.status,200);assert.deepEqual(new Uint8Array(await result.arrayBuffer()),bytes);assert.deepEqual(calls,[cdn,regional]);
+    const query="/api/v1/download?id="+id+"&package="+pkg+"&version=1.2.3";
+    const good=createWorker({...mockClient,details:async()=>({...details,url:regional})});
+    assert.equal((await call(good,query)).headers.get("location"),regional);
+    const bad=createWorker({...mockClient,details:async()=>({...details,url:"https://evil.example/a.apk"})});
+    assert.equal((await call(bad,query)).status,502);
 });
 
-test("truncated APK stream errors instead of completing a corrupt attachment",async()=>{
-    const bytes=mockZip(),worker=createWorker(downloadClient(bytes),undefined,async()=>new Response(bytes.subarray(0,10)));
-    const r=await call(worker,"/api/v1/download?id="+id+"&package="+pkg+"&version=1.2.3");
-    assert.equal(r.status,200);
-    await assert.rejects(r.arrayBuffer());
+test("transient Huawei connection failure retries on the same selected server",async()=>{
+    let calls=0;
+    const client=createClient(async(url,init)=>{
+        calls++;assert.match(String(url),/store-drcn/);
+        if(calls===1)throw new TypeError("transient connection");
+        const body=Object.fromEntries(init.body);
+        return Response.json(body.method==="client.front2"?{sign:"fixture",serviceZone:"CN"}:fixture);
+    },{region:"cn"});
+    const result=await client.search("AI Life");assert.equal(result.serverRegion,"cn");assert.equal(result.storefront,"CN");assert.equal(calls,3);
 });
