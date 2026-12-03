@@ -88,9 +88,25 @@ export function createWorker(defaultClient = null, makeClient = region => create
                     const detail = q.kind === "id" ? await client.details(q.value) : await exact(client, q.value);
                     return success({ apps: [detail.app], downloadAvailable: Boolean(detail.url && detail.app.versionName), storefront: detail.storefront, requestedRegion, serverRegion: detail.serverRegion ?? null, complete: true });
                 }
-                const result = q.kind === "prefix" ? await client.search(q.value) : await searchRelevant(client,q.value,pkg=>exact(client,pkg));
+                const runSearch = async candidate => q.kind === "prefix"
+                    ? candidate.search(q.value)
+                    : searchRelevant(candidate,q.value,pkg=>exact(candidate,pkg));
+                let result, lookupRegion=requestedRegion, fallbackReason=null;
+                try {
+                    result=await runSearch(client);
+                } catch (error) {
+                    // The RU Huawei client API sometimes truncates client.front2 before a
+                    // session can be created. Search can use another REAL catalog, but
+                    // metadata and subsequent details must never pretend it was RU.
+                    const transient=["INVALID_RESPONSE","UPSTREAM_UNAVAILABLE","UPSTREAM_REJECTED","SESSION_UNAVAILABLE"].includes(error?.code);
+                    if (requestedRegion!=="ru" || !transient) throw error;
+                    const alternative=getClient("eu");
+                    result=await runSearch(alternative);
+                    lookupRegion="eu";
+                    fallbackReason=error.code;
+                }
                 const apps = q.kind === "prefix" ? result.apps.filter(a => a.packageName?.startsWith(q.value)) : result.apps;
-                return success({ apps, storefront: result.storefront, requestedRegion, serverRegion: result.serverRegion ?? null, complete: false, upstreamCount: result.upstreamCount??result.apps.length, filteredCount: result.filteredCount??result.apps.length-apps.length });
+                return success({ apps, storefront: result.storefront, requestedRegion, serverRegion: result.serverRegion ?? null, lookupRegion, ...(fallbackReason?{fallbackReason}:{}), complete: false, upstreamCount: result.upstreamCount??result.apps.length, filteredCount: result.filteredCount??result.apps.length-apps.length });
             }
             const id = url.searchParams.get("id"), pkg = url.searchParams.get("package");
             if ((!id && !pkg) || (id && !APP_ID_RE.test(id)) || (pkg && !PACKAGE_RE.test(pkg))) throw bad("Specify valid id (C...) or package");
