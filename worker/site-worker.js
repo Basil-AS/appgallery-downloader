@@ -1,5 +1,6 @@
 import { parseInput, APP_ID_RE, PACKAGE_RE, FAMILY_VERSION } from "../js/common.js";
 import { ApiError, createClient, REGION_PROFILES, isTrustedApkUrl } from "./appgallery.js";
+import { searchRelevant } from "./search-relevance.js";
 const DEFAULT_ORIGINS = ["https://basil-as.github.io", "http://localhost:8000", "http://localhost:8080", "http://127.0.0.1:8000", "http://127.0.0.1:8080"];
 const API_VERSION = "1";
 const capabilities = { search: true, exactPackage: true, prefixCandidates: true, appId: true, apk: true, splits: false, abiSelection: false, versionHistory: false, regionSelection: true, regionSelectionMode: "server" };
@@ -68,9 +69,12 @@ export function createWorker(defaultClient = null, makeClient = region => create
         if (headers === null) return failure(new ApiError("ORIGIN_DENIED", "Origin not allowed", 403), { Vary: "Origin" });
         if (request.method === "OPTIONS") return new Response(null, { status: 204, headers });
         if (request.method !== "GET") return failure(new ApiError("METHOD_NOT_ALLOWED", "Use GET", 405), { ...headers, Allow: "GET, OPTIONS" });
-        const success = payload => json({ ok: true, store: "appgallery", apiVersion: API_VERSION, ...payload }, 200, headers);
+        const success = payload => {
+            const requestedStorefront=REGION_PROFILES[payload.requestedRegion]?.country||null;
+            return json({ ok:true,store:"appgallery",apiVersion:API_VERSION,...payload,...(payload.requestedRegion?{requestedStorefront,storefrontMatches:requestedStorefront?payload.storefront===requestedStorefront:null}:{}) },200,headers);
+        };
         try {
-            if (url.pathname === "/api/health") return success({ familyVersion: FAMILY_VERSION, adapter: "hispace-client", configured: true, upstreamChecked: false, capabilities, regions: Object.keys(REGION_PROFILES), regionTransport: "request-scoped-v6", browserDownload: true, browserDownloadMode: "cdn-redirect" });
+            if (url.pathname === "/api/health") return success({ familyVersion: FAMILY_VERSION, adapter: "hispace-client", configured: true, upstreamChecked: false, capabilities, regions: Object.keys(REGION_PROFILES), regionTransport: "request-scoped-v7", requestedStorefronts: Object.fromEntries(Object.entries(REGION_PROFILES).map(([region,profile])=>[region,profile?.country||null])), browserDownload: true, browserDownloadMode: "cdn-redirect" });
             if (!["/api/v1/search", "/api/v1/details", "/api/v1/resolve", "/api/v1/download"].includes(url.pathname)) throw new ApiError("NOT_FOUND", "Unknown endpoint", 404);
             if (env.API_RATE_LIMITER) {
                 const { success: allowed } = await env.API_RATE_LIMITER.limit({ key: request.headers.get("CF-Connecting-IP") || "unknown" });
@@ -84,9 +88,9 @@ export function createWorker(defaultClient = null, makeClient = region => create
                     const detail = q.kind === "id" ? await client.details(q.value) : await exact(client, q.value);
                     return success({ apps: [detail.app], downloadAvailable: Boolean(detail.url && detail.app.versionName), storefront: detail.storefront, requestedRegion, serverRegion: detail.serverRegion ?? null, complete: true });
                 }
-                const result = await client.search(q.value);
+                const result = q.kind === "prefix" ? await client.search(q.value) : await searchRelevant(client,q.value);
                 const apps = q.kind === "prefix" ? result.apps.filter(a => a.packageName?.startsWith(q.value)) : result.apps;
-                return success({ apps, storefront: result.storefront, requestedRegion, serverRegion: result.serverRegion ?? null, complete: false });
+                return success({ apps, storefront: result.storefront, requestedRegion, serverRegion: result.serverRegion ?? null, complete: false, upstreamCount: result.upstreamCount??result.apps.length, filteredCount: result.filteredCount??result.apps.length-apps.length });
             }
             const id = url.searchParams.get("id"), pkg = url.searchParams.get("package");
             if ((!id && !pkg) || (id && !APP_ID_RE.test(id)) || (pkg && !PACKAGE_RE.test(pkg))) throw bad("Specify valid id (C...) or package");

@@ -1,0 +1,28 @@
+name: Real Russian and European catalog relevance
+on:
+  pull_request:
+    branches: [master]
+  push:
+    branches: [master]
+    paths: ['worker/**','scripts/catalog-regression.mjs','.github/workflows/catalog-regression.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  catalog:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        region: [ru, eu]
+    env:
+      APPGALLERY_REGION: ${{ matrix.region }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - run: node scripts/catalog-regression.mjs
+      - if: github.event_name != 'pull_request'
+        run: node scripts/catalog-regression.mjs --production
