@@ -1,11 +1,15 @@
-import { api } from "../api-patch.js?v=20261203-5";
+import { api } from "../api-patch.js?v=20261203-6";
 import { parseInput } from "./common.js";
-import { renderResults, renderDetails, renderDelivery } from "./render.js?v=20261203-5";
+import { renderResults, renderDetails, renderDelivery } from "./render.js?v=20261203-6";
 export function setup(dom) {
     let controller, sequence = 0;
     const region = () => dom.region?.value || "auto";
     function updateRegion(data) {
-        if (dom.regionInfo) dom.regionInfo.textContent = "Сервер: " + (data.serverRegion?.toUpperCase() || "—") + " · Страна каталога: " + (data.storefront || "не определена");
+        if (dom.regionInfo) {
+            const requested=(data.requestedRegion||region()).toUpperCase();
+            const mismatch=["RU","CN"].includes(requested)&&data.storefront!==requested;
+            dom.regionInfo.textContent = "Сервер: " + (data.serverRegion?.toUpperCase() || "—") + " · Страна каталога: " + (data.storefront || "не определена") + (mismatch ? " · Страна "+requested+" не подтверждена Huawei" : "");
+        }
     }
     function begin() { controller?.abort(); controller = new AbortController(); return { signal: controller.signal, sequence: ++sequence }; }
     function current(task) { return task.sequence === sequence; }
