@@ -1,3 +1,10 @@
+import { mkdtemp,rm,stat } from "node:fs/promises";
+import { createWriteStream } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
+import { verifyZip } from "./batch-core.mjs";
 import assert from "node:assert/strict";
 import { apiRequest, DEFAULT_API, fetchApk, zipPrefix } from "./client.mjs";
 const api=process.argv.includes("--direct") ? "direct" : process.env.APPGALLERY_API || DEFAULT_API;
@@ -19,11 +26,21 @@ try {
     if(api!=="direct"&&health.browserDownload){
         const url=new URL("/api/v1/download",api);
         for(const [k,v] of Object.entries({id:resolved.app.appId,package:pkg,version:resolved.app.versionName,versionCode:resolved.app.versionCode,region}))if(v!=null)url.searchParams.set(k,String(v));
-        const response=await fetch(url,{headers:{Origin:"https://basil-as.github.io"},signal:AbortSignal.timeout(90000)});
-        assert.equal(response.status,200,"Browser attachment endpoint");
-        assert.match(response.headers.get("content-disposition")||"",/attachment; filename=/);
-        assert.equal(response.headers.get("access-control-allow-origin"),"https://basil-as.github.io");
-        assert.ok(await zipPrefix(response),"Browser attachment must contain APK bytes");
+        const redirect=await fetch(url,{redirect:"manual",headers:{Origin:"https://basil-as.github.io"},signal:AbortSignal.timeout(90000)});
+        assert.equal(redirect.status,302,"Browser download redirect");
+        assert.equal(redirect.headers.get("access-control-allow-origin"),"https://basil-as.github.io");
+        const location=redirect.headers.get("location");assert.ok(location);
+        const response=await fetchApk(location);
+        const dir=await mkdtemp(join(tmpdir(),"appgallery-attachment-")),path=join(dir,"original.apk");
+        try{
+            await pipeline(Readable.fromWeb(response.body),createWriteStream(path));
+            const bytes=(await stat(path)).size,expected=resolved.app.size;
+            console.log(JSON.stringify({region,attachmentBytes:bytes,expectedBytes:expected,contentLength:response.headers.get("content-length")}));
+            if(expected)assert.equal(bytes,expected,"Browser attachment size");
+            const entries=await verifyZip(path,{requireManifest:true});
+            assert.ok(entries.length>0);
+            console.log(JSON.stringify({region,fullAttachmentVerified:true,bytes,zipEntries:entries.length}));
+        }finally{await rm(dir,{recursive:true,force:true})}
     }
     console.log(JSON.stringify({ok:true,requestedRegion:resolved.requestedRegion,serverRegion:resolved.serverRegion,storefront:resolved.storefront,packageName:pkg,version:resolved.app.versionName,files:resolved.delivery.files.length,zipPrefixVerified:true,signatureVerified:false}));
 } catch(error) { console.error("Live smoke failed:",error.message); process.exitCode=1; }

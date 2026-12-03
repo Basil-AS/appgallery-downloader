@@ -125,4 +125,4 @@ node scripts/appgallery-download.mjs resolve com.huawei.smarthome --region ru
 
 Для общего standalone CLI: `node download.mjs com.huawei.smarthome --region cn`. Допустимы `auto`, `eu`, `ru`, `cn`, `asia`. В `delivery.json` сохраняются запрошенный сервер, фактический сервер и storefront. При повторном запуске с `--failed` указывайте тот же `--region`.
 
-Browser download: `/api/v1/download?id=C...&package=...&version=...&versionCode=...&region=...` resolves the same original APK, validates Huawei HTTPS redirects and ZIP magic, and streams an attachment. No arbitrary URL proxy. Regional requests use independent anonymous sessions; `storefront` is still the actual Huawei response.
+Browser download: `/api/v1/download?id=C...&package=...&version=...&versionCode=...&region=...` resolves the same original APK, validates the initial Huawei HTTPS APK URL and redirects the browser directly to the CDN (no binary proxy or Worker bandwidth bottleneck). No arbitrary URL proxy. Regional requests use independent anonymous sessions; `storefront` is still the actual Huawei response.

@@ -12,7 +12,7 @@ permissions:
 jobs:
   region:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 12
     strategy:
       fail-fast: false
       matrix:
@@ -30,7 +30,7 @@ jobs:
         if: github.event_name != 'pull_request'
         run: |
           for i in $(seq 1 36); do
-            if curl -fsS https://appgallery-downloader.basil-as.workers.dev/api/health | grep -q '"regionTransport":"request-scoped-v2"'; then
+            if curl -fsS https://appgallery-downloader.basil-as.workers.dev/api/health | grep -q '"regionTransport":"request-scoped-v5"'; then
               node scripts/live-smoke.mjs --by-name
               exit $?
             fi

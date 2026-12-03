@@ -37,49 +37,13 @@ async function exact(client, pkg) {
     return detail;
 }
 // Production requests own their I/O context and anonymous client handshake.
-async function apkResponse(detail, headers, fetcher) {
-    let url = detail.url, response;
-    for (let hop=0; hop<5; hop++) {
-        if (!isTrustedApkUrl(url)) throw new ApiError("DELIVERY_UNAVAILABLE","Untrusted Huawei APK endpoint",502);
-        try {
-            response = await fetcher(url,{method:"GET",redirect:"manual",headers:{Accept:"application/vnd.android.package-archive, application/octet-stream, */*"},signal:AbortSignal.timeout(900000)});
-        } catch { throw new ApiError("DOWNLOAD_UNAVAILABLE","Huawei CDN connection failed",502); }
-        if ([301,302,303,307,308].includes(response.status)) {
-            const location=response.headers.get("location");
-            await response.body?.cancel();
-            if (!location) throw new ApiError("DOWNLOAD_UNAVAILABLE","Huawei CDN redirect missing",502);
-            try { url=new URL(location,url).href; } catch { throw new ApiError("DOWNLOAD_UNAVAILABLE","Invalid Huawei CDN redirect",502); }
-            response=null; continue;
-        }
-        break;
-    }
-    if (!response || response.status!==200 || !response.body) {
-        const status=response?.status; await response?.body?.cancel();
-        throw new ApiError("DOWNLOAD_UNAVAILABLE","Huawei CDN returned HTTP "+(status||"redirect limit"),502);
-    }
-    // A login page or error document must never be downloaded as an APK.
-    const reader=response.body.getReader(), chunks=[];
-    let size=0;
-    try {
-        while(size<4){const {done,value}=await reader.read();if(done)break;chunks.push(value);size+=value.byteLength}
-        const magic=new Uint8Array(4);let p=0;
-        for(const chunk of chunks){const n=Math.min(4-p,chunk.byteLength);magic.set(chunk.subarray(0,n),p);p+=n;if(p===4)break}
-        if(p!==4||magic[0]!==80||magic[1]!==75||magic[2]!==3||magic[3]!==4)throw new ApiError("INVALID_APK","Huawei CDN did not return APK bytes",502);
-    }catch(error){try{await reader.cancel()}catch{}reader.releaseLock();if(error instanceof ApiError)throw error;throw new ApiError("DOWNLOAD_UNAVAILABLE","Huawei CDN response interrupted",502)}
-    const stream=new ReadableStream({
-        async pull(controller){
-            if(chunks.length){controller.enqueue(chunks.shift());return}
-            try{const {done,value}=await reader.read();if(done){reader.releaseLock();controller.close()}else controller.enqueue(value)}
-            catch(error){reader.releaseLock();controller.error(error)}
-        },
-        async cancel(reason){try{await reader.cancel(reason)}finally{reader.releaseLock()}}
-    });
-    const version=String(detail.app.versionName).replace(/[^A-Za-z0-9._-]/g,"_").slice(0,80);
-    const name=detail.app.packageName+"-"+version+(detail.app.versionCode?"-"+detail.app.versionCode:"")+".apk";
-    return new Response(stream,{status:200,headers:{...headers,"Content-Type":"application/vnd.android.package-archive","Content-Disposition":'attachment; filename="'+name+'"',"Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer"}});
+// Large binaries are delivered by the official Huawei CDN, not through a Worker.
+function apkResponse(detail,headers){
+    if(!isTrustedApkUrl(detail.url))throw new ApiError("DELIVERY_UNAVAILABLE","Untrusted Huawei APK endpoint",502);
+    return new Response(null,{status:302,headers:{...headers,Location:detail.url,"Cache-Control":"no-store","Referrer-Policy":"no-referrer","X-Content-Type-Options":"nosniff"}});
 }
 const runtimeFetch=(url,init)=>globalThis.fetch(url,init);
-export function createWorker(defaultClient = null, makeClient = region => createClient(runtimeFetch,{region}), downloadFetch = runtimeFetch) {
+export function createWorker(defaultClient = null, makeClient = region => createClient(runtimeFetch,{region})) {
     function getClient(region) {
         if (!Object.hasOwn(REGION_PROFILES,region)) throw bad("region must be auto, eu, ru, cn or asia");
         return region==="auto"&&defaultClient?defaultClient:makeClient(region);
@@ -93,7 +57,7 @@ export function createWorker(defaultClient = null, makeClient = region => create
         if (request.method !== "GET") return failure(new ApiError("METHOD_NOT_ALLOWED", "Use GET", 405), { ...headers, Allow: "GET, OPTIONS" });
         const success = payload => json({ ok: true, store: "appgallery", apiVersion: API_VERSION, ...payload }, 200, headers);
         try {
-            if (url.pathname === "/api/health") return success({ familyVersion: FAMILY_VERSION, adapter: "hispace-client", configured: true, upstreamChecked: false, capabilities, regions: Object.keys(REGION_PROFILES), regionTransport: "request-scoped-v2", browserDownload: true });
+            if (url.pathname === "/api/health") return success({ familyVersion: FAMILY_VERSION, adapter: "hispace-client", configured: true, upstreamChecked: false, capabilities, regions: Object.keys(REGION_PROFILES), regionTransport: "request-scoped-v5", browserDownload: true, browserDownloadMode: "cdn-redirect" });
             if (!["/api/v1/search", "/api/v1/details", "/api/v1/resolve", "/api/v1/download"].includes(url.pathname)) throw new ApiError("NOT_FOUND", "Unknown endpoint", 404);
             if (env.API_RATE_LIMITER) {
                 const { success: allowed } = await env.API_RATE_LIMITER.limit({ key: request.headers.get("CF-Connecting-IP") || "unknown" });
@@ -120,7 +84,7 @@ export function createWorker(defaultClient = null, makeClient = region => create
             if (url.pathname.endsWith("/download")) {
                 if (!id || !pkg || !url.searchParams.has("version")) throw bad("Download requires id, package and version");
                 if (url.searchParams.get("version")!==detail.app.versionName || (url.searchParams.has("versionCode") && url.searchParams.get("versionCode")!==String(detail.app.versionCode))) throw new ApiError("VERSION_CHANGED","AppGallery version changed; resolve again",409);
-                return await apkResponse(detail,headers,downloadFetch);
+                return apkResponse(detail,headers);
             }
             return success({ app: detail.app, storefront: detail.storefront, requestedRegion, serverRegion: detail.serverRegion ?? null, delivery: { format: "apk", abi: null, verified: false, files: [{ kind: "base", name: `${detail.app.packageName}.apk`, url: detail.url, size: detail.app.size }] } });
         } catch (error) {
