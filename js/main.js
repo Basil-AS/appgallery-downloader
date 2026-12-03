@@ -1,5 +1,5 @@
-import { api } from "../api-patch.js";
-import { setup } from "./actions.js";
+import { api } from "../api-patch.js?v=20261203-5";
+import { setup } from "./actions.js?v=20261203-5";
 const $ = selector => document.querySelector(selector);
 const region=$("#appgalleryRegion");
 try { const stored=localStorage.getItem("appgallery-region"); if([...region.options].some(o=>o.value===stored))region.value=stored; }catch{}

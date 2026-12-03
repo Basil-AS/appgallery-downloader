@@ -26,10 +26,11 @@ try {
     if(api!=="direct"&&health.browserDownload){
         const url=new URL("/api/v1/download",api);
         for(const [k,v] of Object.entries({id:resolved.app.appId,package:pkg,version:resolved.app.versionName,versionCode:resolved.app.versionCode,region}))if(v!=null)url.searchParams.set(k,String(v));
-        const response=await fetch(url,{headers:{Origin:"https://basil-as.github.io"},signal:AbortSignal.timeout(90000)});
-        assert.equal(response.status,200,"Browser attachment endpoint");
-        assert.match(response.headers.get("content-disposition")||"",/attachment; filename=/);
-        assert.equal(response.headers.get("access-control-allow-origin"),"https://basil-as.github.io");
+        const redirect=await fetch(url,{redirect:"manual",headers:{Origin:"https://basil-as.github.io"},signal:AbortSignal.timeout(90000)});
+        assert.equal(redirect.status,302,"Browser download redirect");
+        assert.equal(redirect.headers.get("access-control-allow-origin"),"https://basil-as.github.io");
+        const location=redirect.headers.get("location");assert.ok(location);
+        const response=await fetchApk(location);
         const dir=await mkdtemp(join(tmpdir(),"appgallery-attachment-")),path=join(dir,"original.apk");
         try{
             await pipeline(Readable.fromWeb(response.body),createWriteStream(path));
