@@ -9,6 +9,8 @@ const cdn = "https://appdlc-dre.hispace.dbankcloud.cn/dl/appdl/application/apk/a
 const info = { appid: id, package: pkg, name: "AI Life", versionName: "1.2.3", versionCode: "123", size: "1024", url: cdn };
 const fixture = { rtnCode: 0, layoutData: [{ dataList: [{ appInfo: info }, { appInfo: info }, { appInfo: { appid: "C2", name: "Other", package: "org.example.other" } }] }] };
 const details = parseDetails({ detailInfo: [info] }, id);
+const mockZip=()=>{const b=new Uint8Array(30);b.set([80,75,3,4,10,20,30,40]);b.set([80,75,5,6],8);return b};
+const downloadClient=bytes=>({...mockClient,details:async()=>({...details,app:{...details.app,size:bytes.length}})});
 const mockClient = { search: async () => ({ apps: parseSearch(fixture), storefront: "RU" }), details: async () => ({ ...details, storefront: "RU" }), lookupPackage: async () => id };
 const call = (worker, path, init) => worker.fetch(new Request(`https://appgallery.example${path}`, init), {});
 test("parse query, C-ID, links and strict prefix", () => {
@@ -172,9 +174,9 @@ test("each production request owns its regional client, including concurrent inv
     assert.deepEqual(seen.map(s=>s.region),regions);assert.ok(seen.every(s=>s.requests===1));
 });
 test("browser download streams exact APK bytes with attachment and validates identity/version",async()=>{
-    const bytes=new Uint8Array([80,75,3,4,10,20,30,40]);
+    const bytes=mockZip();
     let calls=0;
-    const worker=createWorker(mockClient,undefined,async(url)=>{calls++;assert.equal(url,cdn);return new Response(bytes)});
+    const worker=createWorker(downloadClient(bytes),undefined,async(url)=>{calls++;assert.equal(url,cdn);return new Response(bytes)});
     const query="/api/v1/download?id="+id+"&package="+pkg+"&version=1.2.3&versionCode=123";
     const r=await call(worker,query);
     assert.equal(r.status,200);assert.match(r.headers.get("content-disposition"),/attachment; filename="com\.huawei\.smarthome-1\.2\.3-123\.apk"/);
@@ -196,9 +198,16 @@ test("Huawei Russian CDN redirect is allowed; deceptive suffix and HTTP are not"
     assert.equal(isTrustedApkUrl(regional),true);
     assert.equal(isTrustedApkUrl("https://dbankcdn.ru.evil.example/a.apk"),false);
     assert.equal(isTrustedApkUrl("http://appdl-drcn.dbankcdn.ru/a.apk"),false);
-    const bytes=new Uint8Array([80,75,3,4,10,20,30,40]);
+    const bytes=mockZip();
     const calls=[];
-    const worker=createWorker(mockClient,undefined,async(url)=>{calls.push(url);return calls.length===1?new Response(null,{status:302,headers:{Location:regional}}):new Response(bytes)});
+    const worker=createWorker(downloadClient(bytes),undefined,async(url)=>{calls.push(url);return calls.length===1?new Response(null,{status:302,headers:{Location:regional}}):new Response(bytes)});
     const result=await call(worker,"/api/v1/download?id="+id+"&package="+pkg+"&version=1.2.3");
     assert.equal(result.status,200);assert.deepEqual(new Uint8Array(await result.arrayBuffer()),bytes);assert.deepEqual(calls,[cdn,regional]);
+});
+
+test("truncated APK stream errors instead of completing a corrupt attachment",async()=>{
+    const bytes=mockZip(),worker=createWorker(downloadClient(bytes),undefined,async()=>new Response(bytes.subarray(0,10)));
+    const r=await call(worker,"/api/v1/download?id="+id+"&package="+pkg+"&version=1.2.3");
+    assert.equal(r.status,200);
+    await assert.rejects(r.arrayBuffer());
 });
