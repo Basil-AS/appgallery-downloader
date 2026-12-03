@@ -38,7 +38,7 @@ export function setup(dom) {
             updateRegion(data);
             renderResults(dom.results, data.apps, app => select(app, selectedRegion));
             if (data.apps.length === 1 && ["id", "package"].includes(query.kind)) await select(data.apps[0], selectedRegion);
-        } catch (error) { if (current(task)) dom.status.textContent = error.message; }
+        } catch (error) { if (current(task)) { dom.status.textContent = error.message; if(dom.regionInfo) dom.regionInfo.textContent = "Не удалось получить каталог выбранного сервера."; } }
     }
     dom.region?.addEventListener("change", () => {
         begin();

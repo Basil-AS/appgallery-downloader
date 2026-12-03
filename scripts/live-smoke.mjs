@@ -16,5 +16,14 @@ try {
     if(region!=="auto"){assert.equal(resolved.serverRegion,region);assert.equal(resolved.requestedRegion,region);}
     console.log("Details and resolve passed",resolved.app.versionName);
     for(const file of resolved.delivery.files) assert.ok(await zipPrefix(await fetchApk(file.url,"bytes=0-3")),"CDN must return ZIP/APK bytes");
+    if(api!=="direct"&&health.browserDownload){
+        const url=new URL("/api/v1/download",api);
+        for(const [k,v] of Object.entries({id:resolved.app.appId,package:pkg,version:resolved.app.versionName,versionCode:resolved.app.versionCode,region}))if(v!=null)url.searchParams.set(k,String(v));
+        const response=await fetch(url,{headers:{Origin:"https://basil-as.github.io"},signal:AbortSignal.timeout(90000)});
+        assert.equal(response.status,200,"Browser attachment endpoint");
+        assert.match(response.headers.get("content-disposition")||"",/attachment; filename=/);
+        assert.equal(response.headers.get("access-control-allow-origin"),"https://basil-as.github.io");
+        assert.ok(await zipPrefix(response),"Browser attachment must contain APK bytes");
+    }
     console.log(JSON.stringify({ok:true,requestedRegion:resolved.requestedRegion,serverRegion:resolved.serverRegion,storefront:resolved.storefront,packageName:pkg,version:resolved.app.versionName,files:resolved.delivery.files.length,zipPrefixVerified:true,signatureVerified:false}));
 } catch(error) { console.error("Live smoke failed:",error.message); process.exitCode=1; }

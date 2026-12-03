@@ -1,5 +1,5 @@
 import { parseInput, APP_ID_RE, PACKAGE_RE, FAMILY_VERSION } from "../js/common.js";
-import { ApiError, createClient, REGION_PROFILES } from "./appgallery.js";
+import { ApiError, createClient, REGION_PROFILES, isTrustedApkUrl } from "./appgallery.js";
 const DEFAULT_ORIGINS = ["https://basil-as.github.io", "http://localhost:8000", "http://localhost:8080", "http://127.0.0.1:8000", "http://127.0.0.1:8080"];
 const API_VERSION = "1";
 const capabilities = { search: true, exactPackage: true, prefixCandidates: true, appId: true, apk: true, splits: false, abiSelection: false, versionHistory: false, regionSelection: true, regionSelectionMode: "server" };
@@ -36,12 +36,53 @@ async function exact(client, pkg) {
     if (detail.app.packageName !== pkg) throw new ApiError("PACKAGE_MISMATCH", "AppGallery returned a different package", 409);
     return detail;
 }
-export function createWorker(defaultClient = createClient(), makeClient = region => createClient(fetch,{region})) {
-    const clients = new Map([["auto", defaultClient]]);
+// Production requests own their I/O context and anonymous client handshake.
+async function apkResponse(detail, headers, fetcher) {
+    let url = detail.url, response;
+    for (let hop=0; hop<5; hop++) {
+        if (!isTrustedApkUrl(url)) throw new ApiError("DELIVERY_UNAVAILABLE","Untrusted Huawei APK endpoint",502);
+        try {
+            response = await fetcher(url,{method:"GET",redirect:"manual",headers:{Accept:"application/vnd.android.package-archive, application/octet-stream, */*"},signal:AbortSignal.timeout(900000)});
+        } catch { throw new ApiError("DOWNLOAD_UNAVAILABLE","Huawei CDN connection failed",502); }
+        if ([301,302,303,307,308].includes(response.status)) {
+            const location=response.headers.get("location");
+            await response.body?.cancel();
+            if (!location) throw new ApiError("DOWNLOAD_UNAVAILABLE","Huawei CDN redirect missing",502);
+            try { url=new URL(location,url).href; } catch { throw new ApiError("DOWNLOAD_UNAVAILABLE","Invalid Huawei CDN redirect",502); }
+            response=null; continue;
+        }
+        break;
+    }
+    if (!response || response.status!==200 || !response.body) {
+        const status=response?.status; await response?.body?.cancel();
+        throw new ApiError("DOWNLOAD_UNAVAILABLE","Huawei CDN returned HTTP "+(status||"redirect limit"),502);
+    }
+    // A login page or error document must never be downloaded as an APK.
+    const reader=response.body.getReader(), chunks=[];
+    let size=0;
+    try {
+        while(size<4){const {done,value}=await reader.read();if(done)break;chunks.push(value);size+=value.byteLength}
+        const magic=new Uint8Array(4);let p=0;
+        for(const chunk of chunks){const n=Math.min(4-p,chunk.byteLength);magic.set(chunk.subarray(0,n),p);p+=n;if(p===4)break}
+        if(p!==4||magic[0]!==80||magic[1]!==75||magic[2]!==3||magic[3]!==4)throw new ApiError("INVALID_APK","Huawei CDN did not return APK bytes",502);
+    }catch(error){try{await reader.cancel()}catch{}reader.releaseLock();if(error instanceof ApiError)throw error;throw new ApiError("DOWNLOAD_UNAVAILABLE","Huawei CDN response interrupted",502)}
+    const stream=new ReadableStream({
+        async pull(controller){
+            if(chunks.length){controller.enqueue(chunks.shift());return}
+            try{const {done,value}=await reader.read();if(done){reader.releaseLock();controller.close()}else controller.enqueue(value)}
+            catch(error){reader.releaseLock();controller.error(error)}
+        },
+        async cancel(reason){try{await reader.cancel(reason)}finally{reader.releaseLock()}}
+    });
+    const version=String(detail.app.versionName).replace(/[^A-Za-z0-9._-]/g,"_").slice(0,80);
+    const name=detail.app.packageName+"-"+version+(detail.app.versionCode?"-"+detail.app.versionCode:"")+".apk";
+    return new Response(stream,{status:200,headers:{...headers,"Content-Type":"application/vnd.android.package-archive","Content-Disposition":'attachment; filename="'+name+'"',"Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer"}});
+}
+const runtimeFetch=(url,init)=>globalThis.fetch(url,init);
+export function createWorker(defaultClient = null, makeClient = region => createClient(runtimeFetch,{region}), downloadFetch = runtimeFetch) {
     function getClient(region) {
         if (!Object.hasOwn(REGION_PROFILES,region)) throw bad("region must be auto, eu, ru, cn or asia");
-        if (!clients.has(region)) clients.set(region,makeClient(region));
-        return clients.get(region);
+        return region==="auto"&&defaultClient?defaultClient:makeClient(region);
     }
     return { async fetch(request, env = {}) {
         const url = new URL(request.url);
@@ -52,8 +93,8 @@ export function createWorker(defaultClient = createClient(), makeClient = region
         if (request.method !== "GET") return failure(new ApiError("METHOD_NOT_ALLOWED", "Use GET", 405), { ...headers, Allow: "GET, OPTIONS" });
         const success = payload => json({ ok: true, store: "appgallery", apiVersion: API_VERSION, ...payload }, 200, headers);
         try {
-            if (url.pathname === "/api/health") return success({ familyVersion: FAMILY_VERSION, adapter: "hispace-client", configured: true, upstreamChecked: false, capabilities, regions: Object.keys(REGION_PROFILES) });
-            if (!["/api/v1/search", "/api/v1/details", "/api/v1/resolve"].includes(url.pathname)) throw new ApiError("NOT_FOUND", "Unknown endpoint", 404);
+            if (url.pathname === "/api/health") return success({ familyVersion: FAMILY_VERSION, adapter: "hispace-client", configured: true, upstreamChecked: false, capabilities, regions: Object.keys(REGION_PROFILES), regionTransport: "request-scoped-v2", browserDownload: true });
+            if (!["/api/v1/search", "/api/v1/details", "/api/v1/resolve", "/api/v1/download"].includes(url.pathname)) throw new ApiError("NOT_FOUND", "Unknown endpoint", 404);
             if (env.API_RATE_LIMITER) {
                 const { success: allowed } = await env.API_RATE_LIMITER.limit({ key: request.headers.get("CF-Connecting-IP") || "unknown" });
                 if (!allowed) throw new ApiError("RATE_LIMITED", "Too many requests", 429);
@@ -76,8 +117,21 @@ export function createWorker(defaultClient = createClient(), makeClient = region
             if (pkg && detail.app.packageName !== pkg) throw new ApiError("PACKAGE_MISMATCH", "AppGallery returned a different package", 409);
             if (url.pathname.endsWith("/details")) return success({ app: detail.app, storefront: detail.storefront, requestedRegion, serverRegion: detail.serverRegion ?? null, downloadAvailable: Boolean(detail.url && detail.app.versionName) });
             if (!detail.url || !detail.app.versionName) throw new ApiError("DELIVERY_UNAVAILABLE", "No original APK with confirmed version in current storefront", 422);
+            if (url.pathname.endsWith("/download")) {
+                if (!id || !pkg || !url.searchParams.has("version")) throw bad("Download requires id, package and version");
+                if (url.searchParams.get("version")!==detail.app.versionName || (url.searchParams.has("versionCode") && url.searchParams.get("versionCode")!==String(detail.app.versionCode))) throw new ApiError("VERSION_CHANGED","AppGallery version changed; resolve again",409);
+                return await apkResponse(detail,headers,downloadFetch);
+            }
             return success({ app: detail.app, storefront: detail.storefront, requestedRegion, serverRegion: detail.serverRegion ?? null, delivery: { format: "apk", abi: null, verified: false, files: [{ kind: "base", name: `${detail.app.packageName}.apk`, url: detail.url, size: detail.app.size }] } });
-        } catch (error) { return failure(error, headers); }
+        } catch (error) {
+            if (!(error instanceof ApiError)) {
+                const message=String(error?.message||"");
+                const category=/different request|request context|I\/O/i.test(message)?"request_context":/illegal invocation/i.test(message)?"illegal_invocation":/not defined|undefined|null/i.test(message)?"reference":"unexpected";
+                const frame=String(error?.stack||"").split("\n").slice(1,2).join("").replace(/https?:\/\/[^\s)]+/g,"[URL]").slice(0,180);
+                console.error(JSON.stringify({event:"appgallery_internal_error",region:Object.hasOwn(REGION_PROFILES,url.searchParams.get("region")||"auto")?url.searchParams.get("region")||"auto":"invalid",name:error?.name||"Error",category,frame}));
+            }
+            return failure(error, headers);
+        }
     } };
 }
 export default createWorker();
