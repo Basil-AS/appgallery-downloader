@@ -8,7 +8,8 @@ export function setup(dom) {
         if (dom.regionInfo) {
             const requested=data.requestedStorefront||({ru:"RU",eu:"DE",cn:"CN",asia:"SG"})[data.requestedRegion||region()];
             const mismatch=Boolean(requested&&data.storefront!==requested);
-            dom.regionInfo.textContent = "Сервер: " + (data.serverRegion?.toUpperCase() || "—") + " · Страна каталога: " + (data.storefront || "не определена") + (mismatch ? " · Запрошена "+requested+", но Huawei не подтвердила эту страну" : "");
+            const fallback=data.fallbackReason ? " · Сервер RU недоступен: резервный поиск через "+(data.lookupRegion||"eu").toUpperCase()+". Результаты не являются каталогом RU." : "";
+            dom.regionInfo.textContent = "Сервер: " + (data.serverRegion?.toUpperCase() || "—") + " · Страна каталога: " + (data.storefront || "не определена") + (mismatch ? " · Запрошена "+requested+", но Huawei не подтвердила эту страну" : "") + fallback;
         }
     }
     function begin() { controller?.abort(); controller = new AbortController(); return { signal: controller.signal, sequence: ++sequence }; }
@@ -40,8 +41,9 @@ export function setup(dom) {
             if (!current(task)) return;
             dom.status.textContent = data.apps.length ? `Найдено: ${data.apps.length}. Каталог: ${data.storefront || "не указан"}.${data.complete ? "" : " Выдача ограничена поиском Huawei."}` : `Релевантных приложений нет в каталоге ${data.storefront || "с неустановленной страной"}.${data.filteredCount ? " Посторонние рекомендации исключены." : ""}`;
             updateRegion(data);
-            renderResults(dom.results, data.apps, app => select(app, selectedRegion));
-            if (data.apps.length === 1 && ["id", "package"].includes(query.kind)) await select(data.apps[0], selectedRegion, typeof data.downloadAvailable==="boolean"?{...data,app:data.apps[0]}:null);
+            const lookupRegion=data.lookupRegion || selectedRegion;
+            renderResults(dom.results, data.apps, app => select(app, lookupRegion));
+            if (data.apps.length === 1 && ["id", "package"].includes(query.kind)) await select(data.apps[0], lookupRegion, typeof data.downloadAvailable==="boolean"?{...data,app:data.apps[0]}:null);
         } catch (error) { if (current(task)) { dom.status.textContent = error.message; if(dom.regionInfo) dom.regionInfo.textContent = "Не удалось получить каталог выбранного сервера."; } }
     }
     dom.region?.addEventListener("change", () => {
