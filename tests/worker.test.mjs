@@ -155,8 +155,38 @@ test("regional server choice is isolated from effective storefront and other ses
     assert.notEqual(fronts[0].body.deviceId,fronts[1].body.deviceId);
     assert.equal(fronts[1].body.locale,"zh_CN");
     await call(worker,`/api/v1/details?id=${id}&region=ru`);
-    assert.equal(calls.filter(c=>c.body.method==="client.front2").length,2);
+    assert.equal(calls.filter(c=>c.body.method==="client.front2").length,3);
     assert.equal(calls.at(-1).host,fronts[0].host);
     assert.equal((await call(worker,"/api/v1/search?q=AI%20Life&region=https://evil.example")).status,400);
     assert.equal((await call(worker,"/api/v1/search?q=AI%20Life&region=__proto__")).status,400);
+});
+
+test("each production request owns its regional client, including concurrent invocations",async()=>{
+    const seen=[],worker=createWorker(null,region=>{
+        const state={region,requests:0};seen.push(state);
+        return {...mockClient,search:async()=>{state.requests++;await Promise.resolve();return {...(await mockClient.search()),serverRegion:region,storefront:region==="cn"?"CN":"US"}}};
+    });
+    const regions=["auto","eu","ru","cn","asia","ru","cn"];
+    const responses=await Promise.all(regions.map(region=>call(worker,"/api/v1/search?q=AI%20Life&region="+region)));
+    for(let i=0;i<regions.length;i++){assert.equal(responses[i].status,200);const data=await responses[i].json();assert.equal(data.requestedRegion,regions[i]);assert.equal(data.serverRegion,regions[i]);}
+    assert.deepEqual(seen.map(s=>s.region),regions);assert.ok(seen.every(s=>s.requests===1));
+});
+test("browser download streams exact APK bytes with attachment and validates identity/version",async()=>{
+    const bytes=new Uint8Array([80,75,3,4,10,20,30,40]);
+    let calls=0;
+    const worker=createWorker(mockClient,undefined,async(url)=>{calls++;assert.equal(url,cdn);return new Response(bytes)});
+    const query="/api/v1/download?id="+id+"&package="+pkg+"&version=1.2.3&versionCode=123";
+    const r=await call(worker,query);
+    assert.equal(r.status,200);assert.match(r.headers.get("content-disposition"),/attachment; filename="com\.huawei\.smarthome-1\.2\.3-123\.apk"/);
+    assert.deepEqual(new Uint8Array(await r.arrayBuffer()),bytes);
+    assert.equal((await call(worker,query.replace("1.2.3","1.2.4"))).status,409);
+    assert.equal((await call(worker,query.replace(pkg,"com.other.app"))).status,409);
+    assert.equal(calls,1);
+});
+test("download rejects HTML and off-domain redirects before publishing bytes",async()=>{
+    const query="/api/v1/download?id="+id+"&package="+pkg+"&version=1.2.3";
+    const html=createWorker(mockClient,undefined,async()=>new Response("<html>error</html>"));
+    assert.equal((await call(html,query)).status,502);
+    let count=0;const unsafe=createWorker(mockClient,undefined,async()=>{count++;return new Response(null,{status:302,headers:{Location:"https://evil.example/a.apk"}})});
+    assert.equal((await call(unsafe,query)).status,502);assert.equal(count,1);
 });

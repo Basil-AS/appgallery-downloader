@@ -20,4 +20,10 @@ async function request(path, params = {}, signal) {
     if (!response.ok || !data.ok) throw new Error(`${data.error?.code || response.status}: ${data.error?.message || "Ошибка API"}`);
     return data;
 }
+export function browserDownloadUrl(result) {
+    const url=new URL("/api/v1/download",base());
+    const params={id:result.app.appId,package:result.app.packageName,version:result.app.versionName,versionCode:result.app.versionCode,region:result.requestedRegion||"auto"};
+    for(const [key,value] of Object.entries(params))if(value!=null)url.searchParams.set(key,String(value));
+    return url.href;
+}
 export const api = Object.freeze({ health: signal => request("/api/health", {}, signal), search: (q, signal, region="auto") => request("/api/v1/search", { q, region }, signal), details: (id, signal, region="auto") => request("/api/v1/details", { id, region }, signal), resolve: (id, packageName, signal, region="auto") => request("/api/v1/resolve", { id, package: packageName, region }, signal) });

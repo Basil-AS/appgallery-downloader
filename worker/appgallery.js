@@ -86,11 +86,11 @@ async function boundedText(response, limit) {
 export function createClient(fetcher = fetch, { region = "auto" } = {}) {
     if (!Object.hasOwn(REGION_PROFILES,region)) throw new ApiError("INVALID_REGION","Unknown AppGallery region",400);
     const profile=REGION_PROFILES[region];
-    const fields=profile?.fields || {};
+    const fields={...(profile?.fields || {})};
     let session = null, pending = null;
     const knownPackages = new Map();
-    async function post(host, fields) {
-        const body = new URLSearchParams(Object.entries(fields).sort(([a],[b]) => a < b ? -1 : a > b ? 1 : 0));
+    async function post(host, params) {
+        const body = new URLSearchParams(Object.entries(params).sort(([a],[b]) => a < b ? -1 : a > b ? 1 : 0));
         let response;
         try {
             response = await fetcher(`https://${host}${API_PATH}`, { method: "POST", headers: { "User-Agent": CLIENT.userAgent, Accept: "application/json", "Content-Type": "application/x-www-form-urlencoded" }, body, redirect: "manual", signal: AbortSignal.timeout(15000) });
