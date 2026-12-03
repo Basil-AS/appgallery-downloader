@@ -25,11 +25,11 @@ export function isTrustedApkUrl(value) {
     try {
         const u = new URL(value), host = u.hostname;
         return u.protocol === "https:" && !u.username && !u.password && !u.port &&
-            ["dbankcloud.com", "dbankcloud.ru", "dbankcloud.cn", "dbankcdn.com"].some(s => host === s || host.endsWith(`.${s}`)) && /\.apk$/i.test(u.pathname);
+            ["dbankcloud.com", "dbankcloud.ru", "dbankcloud.cn", "dbankcdn.com", "dbankcdn.ru"].some(s => host === s || host.endsWith(`.${s}`)) && /\.apk$/i.test(u.pathname);
     } catch { return false; }
 }
 function imageUrl(value) {
-    try { const u = new URL(value); return u.protocol === "https:" && !u.username && !u.password && !u.port && ["dbankcloud.com", "dbankcloud.cn", "dbankcloud.ru", "dbankcdn.com", "huawei.com", "huawei.ru"].some(s => u.hostname === s || u.hostname.endsWith(`.${s}`)) ? u.href : null; } catch { return null; }
+    try { const u = new URL(value); return u.protocol === "https:" && !u.username && !u.password && !u.port && ["dbankcloud.com", "dbankcloud.cn", "dbankcloud.ru", "dbankcdn.com", "dbankcdn.ru", "huawei.com", "huawei.ru"].some(s => u.hostname === s || u.hostname.endsWith(`.${s}`)) ? u.href : null; } catch { return null; }
 }
 function normalizeApp(raw, id = "") {
     const appId = text(raw?.appid ?? raw?.appId ?? id).toUpperCase();
