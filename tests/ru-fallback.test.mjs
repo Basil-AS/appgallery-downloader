@@ -34,7 +34,7 @@ test("RU successful empty result is not misrepresented as foreign catalog",async
         if(region!=="ru")throw Error("unexpected fallback");
         return {search:async()=>({apps:[],storefront:"RU",serverRegion:"ru"})};
     });
-    const res=await worker.fetch(request("/api/v1/search?q=%D0%92%D0%9A&region=ru"));
+    const res=await worker.fetch(request("/api/v1/search?q=unfindable&region=ru"));
     assert.equal(res.status,200);
     const data=await res.json();
     assert.deepEqual(data.apps,[]);
