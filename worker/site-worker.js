@@ -93,7 +93,7 @@ export function createWorker(defaultClient = null, makeClient = region => create
         if (request.method !== "GET") return failure(new ApiError("METHOD_NOT_ALLOWED", "Use GET", 405), { ...headers, Allow: "GET, OPTIONS" });
         const success = payload => json({ ok: true, store: "appgallery", apiVersion: API_VERSION, ...payload }, 200, headers);
         try {
-            if (url.pathname === "/api/health") return success({ familyVersion: FAMILY_VERSION, adapter: "hispace-client", configured: true, upstreamChecked: false, capabilities, regions: Object.keys(REGION_PROFILES), regionTransport: "request-scoped-v2", browserDownload: true });
+            if (url.pathname === "/api/health") return success({ familyVersion: FAMILY_VERSION, adapter: "hispace-client", configured: true, upstreamChecked: false, capabilities, regions: Object.keys(REGION_PROFILES), regionTransport: "request-scoped-v3", browserDownload: true });
             if (!["/api/v1/search", "/api/v1/details", "/api/v1/resolve", "/api/v1/download"].includes(url.pathname)) throw new ApiError("NOT_FOUND", "Unknown endpoint", 404);
             if (env.API_RATE_LIMITER) {
                 const { success: allowed } = await env.API_RATE_LIMITER.limit({ key: request.headers.get("CF-Connecting-IP") || "unknown" });
