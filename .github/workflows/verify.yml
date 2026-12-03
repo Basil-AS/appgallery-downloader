@@ -17,6 +17,12 @@ jobs:
           node-version: 24
       - name: Check JavaScript syntax
         run: find js worker scripts tests -type f \( -name '*.js' -o -name '*.mjs' \) -print0 | xargs -0 -n1 node --check && node --check api-patch.js
-      - run: npm test
+      - name: Run full test suite ten consecutive times
+        run: |
+          set -eu
+          for i in $(seq 1 10); do
+            echo "=== Complete test pass $i/10 ==="
+            npm test
+          done
       - run: npm run build
       - run: test -f dist/index.html && test -f dist/js/family.js && test -f dist/.nojekyll
