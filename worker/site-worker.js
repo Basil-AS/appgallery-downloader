@@ -54,8 +54,9 @@ async function exact(client, pkg) {
 // Every returned candidate is independently resolved on the RU host; never
 // mislabel foreign storefront data as Russian catalog data.
 async function verifiedRuCandidates(client, discoverClient, query) {
-    const foreign = await discoverClient.search(query);
-    const candidates = rankRelevant(foreign.apps, query).slice(0, 12);
+    const foreign = await searchRelevant(discoverClient, query);
+    if(foreign.storefront!=="DE")throw new ApiError("INVALID_RESPONSE","EU discovery did not confirm DE storefront");
+    const candidates = rankRelevant(foreign.apps, query).slice(0, 3);
     const verified = [];
     // Bound the number of Huawei upstream calls and their concurrency.
     for(let i=0;i<candidates.length;i+=3) {
@@ -70,6 +71,14 @@ async function verifiedRuCandidates(client, discoverClient, query) {
             return null;
         }));
         verified.push(...batch.filter(Boolean));
+    }
+    if(!verified.length) {
+        // Never represent EU-only discoveries as Russian listings. Return the
+        // real EU storefront, and let the UI route card actions to EU.
+        return {apps:candidates,storefront:foreign.storefront,serverRegion:foreign.serverRegion,
+            upstreamCount:foreign.upstreamCount??foreign.apps.length,
+            filteredCount:foreign.filteredCount??0,discoveryRegion:"eu",verifiedRegion:null,
+            fallbackRegion:"eu",fallbackReason:"ru-not-verified",degraded:true};
     }
     return {apps:verified,storefront:"RU",serverRegion:"ru",
         upstreamCount:foreign.apps.length,filteredCount:foreign.apps.length-verified.length,
@@ -115,7 +124,15 @@ export function createWorker(defaultClient = null, makeClient = region => create
                 }
                 let result,searchError=null;
                 try {
-                    result=q.kind==="prefix" ? await client.search(q.value) : await searchRelevant(client,q.value,pkg=>exact(client,pkg));
+                    if(q.kind==="prefix")result=await client.search(q.value);
+                    else if(requestedRegion==="ru") {
+                        // One bounded RU request before EU discovery: avoid
+                        // repeated full text searches against a broken RU edge.
+                        const direct=await client.search(q.value);
+                        const apps=rankRelevant(direct.apps,q.value);
+                        result={...direct,apps,upstreamCount:direct.apps.length,
+                            filteredCount:direct.apps.length-apps.length,degraded:false};
+                    } else result=await searchRelevant(client,q.value,pkg=>exact(client,pkg));
                 }catch(error){
                     if(error.code==="RATE_LIMITED")throw error;
                     searchError=error;
@@ -131,7 +148,7 @@ export function createWorker(defaultClient = null, makeClient = region => create
                 }
                 if(!result)throw searchError;
                 const apps = q.kind === "prefix" ? result.apps.filter(a => a.packageName?.startsWith(q.value)) : result.apps;
-                return success({ apps, storefront: result.storefront, requestedRegion, serverRegion: result.serverRegion ?? null, complete: false, upstreamCount: result.upstreamCount??result.apps.length, filteredCount: result.filteredCount??result.apps.length-apps.length, ...(result.discoveryRegion?{discoveryRegion:result.discoveryRegion,verifiedRegion:result.verifiedRegion}:{}), degraded:Boolean(result.degraded) });
+                return success({ apps, storefront: result.storefront, requestedRegion, serverRegion: result.serverRegion ?? null, complete: false, upstreamCount: result.upstreamCount??result.apps.length, filteredCount: result.filteredCount??result.apps.length-apps.length, ...(result.discoveryRegion?{discoveryRegion:result.discoveryRegion,verifiedRegion:result.verifiedRegion}:{}), ...(result.fallbackRegion?{fallbackRegion:result.fallbackRegion,fallbackReason:result.fallbackReason}:{}), degraded:Boolean(result.degraded) });
             }
             const id = url.searchParams.get("id"), pkg = url.searchParams.get("package");
             if ((!id && !pkg) || (id && !APP_ID_RE.test(id)) || (pkg && !PACKAGE_RE.test(pkg))) throw bad("Specify valid id (C...) or package");

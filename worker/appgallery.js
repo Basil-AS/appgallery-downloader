@@ -94,12 +94,16 @@ export function createClient(fetcher = fetch, { region = "auto" } = {}) {
     const knownPackages = new Map();
     async function post(host, params) {
         const method=params.method;
+        // The RU search endpoint may terminate larger streams prematurely.
+        // Keep RU requests short and do not multiply long upstream retries.
+        const fragileRuSearch = region==="ru" && method==="client.getTabDetail";
+        const maxAttempts = fragileRuSearch ? 1 : 2;
         const body = new URLSearchParams(Object.entries(params).sort(([a],[b]) => a < b ? -1 : a > b ? 1 : 0));
         let failure;
-        for (let attempt=0;attempt<2;attempt++) {
+        for (let attempt=0;attempt<maxAttempts;attempt++) {
             let response;
             try {
-                response = await fetcher(`https://${host}${API_PATH}`, { method: "POST", headers: { "User-Agent": CLIENT.userAgent, Accept: "application/json", "Accept-Encoding": "identity", "Content-Type": "application/x-www-form-urlencoded" }, body, redirect: "manual", signal: AbortSignal.timeout(12000) });
+                response = await fetcher(`https://${host}${API_PATH}`, { method: "POST", headers: { "User-Agent": CLIENT.userAgent, Accept: "application/json", "Accept-Encoding": "identity", "Content-Type": "application/x-www-form-urlencoded" }, body, redirect: "manual", signal: AbortSignal.timeout(fragileRuSearch ? 7000 : 12000) });
             } catch {
                 failure=new ApiError("UPSTREAM_UNAVAILABLE","AppGallery connection failed ("+method+")");
             }
@@ -129,7 +133,7 @@ export function createClient(fetcher = fetch, { region = "auto" } = {}) {
                     console.warn(JSON.stringify({event:"appgallery_invalid_response",method,serverRegion:serverRegion(host),kind,attempt:attempt+1}));
                 }
             }
-            if(attempt===0)await new Promise(resolve=>setTimeout(resolve,200));
+            if(attempt + 1 < maxAttempts)await new Promise(resolve=>setTimeout(resolve,200));
         }
         throw failure;
     }
@@ -162,14 +166,28 @@ export function createClient(fetcher = fetch, { region = "auto" } = {}) {
         throw new ApiError("UPSTREAM_REJECTED", `AppGallery rejected ${method} (rtnCode=${code}) after session refresh`);
     }
     async function search(query) {
-        const { raw, storefront, serverRegion } = await call("client.getTabDetail", { uri: `searchApp|${query}`, maxResults: "25", reqPageNum: "1", isSupportPage: "1" });
-        const apps=parseSearch(raw);
-        for (const app of apps) if (app.packageName) {
-            const ids=knownPackages.get(app.packageName)||new Set();
-            ids.add(app.appId); knownPackages.set(app.packageName,ids);
+        // Huawei's RU getTabDetail often interrupts the response for larger
+        // search pages. Retry with an even smaller server-side result window.
+        const limits = region==="ru" ? ["8","4"] : ["25"];
+        let lastError;
+        for (const maxResults of limits) {
+            try {
+                const { raw, storefront, serverRegion } = await call("client.getTabDetail",
+                    { uri: `searchApp|${query}`, maxResults, reqPageNum: "1", isSupportPage: "1" });
+                const apps=parseSearch(raw);
+                for (const app of apps) if (app.packageName) {
+                    const ids=knownPackages.get(app.packageName)||new Set();
+                    ids.add(app.appId); knownPackages.set(app.packageName,ids);
+                }
+                while (knownPackages.size>1000) knownPackages.delete(knownPackages.keys().next().value);
+                return { apps, storefront, serverRegion };
+            } catch (error) {
+                lastError=error;
+                if(region!=="ru" || !["INVALID_RESPONSE","UPSTREAM_UNAVAILABLE","RESPONSE_TOO_LARGE"].includes(error?.code))
+                    throw error;
+            }
         }
-        while (knownPackages.size>1000) knownPackages.delete(knownPackages.keys().next().value);
-        return { apps, storefront, serverRegion };
+        throw lastError;
     }
     async function details(id) {
         const { raw, storefront, serverRegion } = await call("client.appDetailById", { id });
