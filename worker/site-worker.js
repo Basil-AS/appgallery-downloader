@@ -1,6 +1,6 @@
 import { parseInput, APP_ID_RE, PACKAGE_RE, FAMILY_VERSION } from "../js/common.js";
 import { ApiError, createClient, REGION_PROFILES, isTrustedApkUrl } from "./appgallery.js";
-import { searchRelevant, packageHints } from "./search-relevance.js";
+import { searchRelevant, packageHints, rankRelevant } from "./search-relevance.js";
 const DEFAULT_ORIGINS = ["https://basil-as.github.io", "http://localhost:8000", "http://localhost:8080", "http://127.0.0.1:8000", "http://127.0.0.1:8080"];
 const API_VERSION = "1";
 const capabilities = { search: true, exactPackage: true, prefixCandidates: true, appId: true, apk: true, splits: false, abiSelection: false, versionHistory: false, regionSelection: true, regionSelectionMode: "server" };
@@ -50,6 +50,31 @@ async function exact(client, pkg) {
     if(mismatch?.code==="PACKAGE_MISMATCH")throw mismatch;
     throw new ApiError("NOT_FOUND","Exact package not found in current storefront",404);
 }
+// EU is used for discovery ONLY after RU search fails or returns no matches.
+// Every returned candidate is independently resolved on the RU host; never
+// mislabel foreign storefront data as Russian catalog data.
+async function verifiedRuCandidates(client, discoverClient, query) {
+    const foreign = await discoverClient.search(query);
+    const candidates = rankRelevant(foreign.apps, query).slice(0, 12);
+    const verified = [];
+    // Bound the number of Huawei upstream calls and their concurrency.
+    for(let i=0;i<candidates.length;i+=3) {
+        const batch=await Promise.all(candidates.slice(i,i+3).map(async candidate=>{
+            try {
+                const detail=await client.details(candidate.appId);
+                if(detail.storefront==="RU"&&detail.app.packageName&&detail.app.packageName===candidate.packageName)
+                    return detail.app;
+            }catch(error) {
+                if(error.code==="RATE_LIMITED")throw error;
+            }
+            return null;
+        }));
+        verified.push(...batch.filter(Boolean));
+    }
+    return {apps:verified,storefront:"RU",serverRegion:"ru",
+        upstreamCount:foreign.apps.length,filteredCount:foreign.apps.length-verified.length,
+        discoveryRegion:"eu",verifiedRegion:"ru",degraded:true};
+}
 // Production requests own their I/O context and anonymous client handshake.
 // Large binaries are delivered by the official Huawei CDN, not through a Worker.
 function apkResponse(detail,headers){
@@ -88,9 +113,25 @@ export function createWorker(defaultClient = null, makeClient = region => create
                     const detail = q.kind === "id" ? await client.details(q.value) : await exact(client, q.value);
                     return success({ apps: [detail.app], downloadAvailable: Boolean(detail.url && detail.app.versionName), storefront: detail.storefront, requestedRegion, serverRegion: detail.serverRegion ?? null, complete: true });
                 }
-                const result = q.kind === "prefix" ? await client.search(q.value) : await searchRelevant(client,q.value,pkg=>exact(client,pkg));
+                let result,searchError=null;
+                try {
+                    result=q.kind==="prefix" ? await client.search(q.value) : await searchRelevant(client,q.value,pkg=>exact(client,pkg));
+                }catch(error){
+                    if(error.code==="RATE_LIMITED")throw error;
+                    searchError=error;
+                }
+                if(requestedRegion==="ru" && q.kind==="name" && (!result || !result.apps.length)) {
+                    try {
+                        const rescued=await verifiedRuCandidates(client,makeClient("eu"),q.value);
+                        if(rescued.apps.length)result=rescued;
+                    }catch(error){
+                        if(error.code==="RATE_LIMITED")throw error;
+                        searchError??=error;
+                    }
+                }
+                if(!result)throw searchError;
                 const apps = q.kind === "prefix" ? result.apps.filter(a => a.packageName?.startsWith(q.value)) : result.apps;
-                return success({ apps, storefront: result.storefront, requestedRegion, serverRegion: result.serverRegion ?? null, complete: false, upstreamCount: result.upstreamCount??result.apps.length, filteredCount: result.filteredCount??result.apps.length-apps.length });
+                return success({ apps, storefront: result.storefront, requestedRegion, serverRegion: result.serverRegion ?? null, complete: false, upstreamCount: result.upstreamCount??result.apps.length, filteredCount: result.filteredCount??result.apps.length-apps.length, ...(result.discoveryRegion?{discoveryRegion:result.discoveryRegion,verifiedRegion:result.verifiedRegion}:{}), degraded:Boolean(result.degraded) });
             }
             const id = url.searchParams.get("id"), pkg = url.searchParams.get("package");
             if ((!id && !pkg) || (id && !APP_ID_RE.test(id)) || (pkg && !PACKAGE_RE.test(pkg))) throw bad("Specify valid id (C...) or package");
