@@ -7,7 +7,7 @@ const expected={ru:"RU",eu:"DE",asia:"SG",cn:"CN"}[region];
 if(api!=="direct"){
  let deployed=false;
  for(let i=0;i<30;i++){
-  try{if((await apiRequest(api,"/api/health")).regionTransport==="request-scoped-v7"){deployed=true;break}}catch{}
+  try{if((await apiRequest(api,"/api/health")).regionTransport==="request-scoped-v8"){deployed=true;break}}catch{}
   await new Promise(resolve=>setTimeout(resolve,3000));
  }
  assert.ok(deployed,"New Worker must be published");
