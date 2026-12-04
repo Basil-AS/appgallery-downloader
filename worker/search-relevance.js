@@ -61,31 +61,44 @@ export function alternateQuery(query){
         variants[key]&&variants[key].toLowerCase()!==query.toLowerCase()?variants[key]:null;
 }
 export async function searchRelevant(client,query,resolveExact){
-    const initial=await client.search(query);
+    let initial, initialError=null;
+    try { initial=await client.search(query); }
+    catch(error) {
+        if(error.code==="RATE_LIMITED")throw error;
+        initialError=error;
+        initial={apps:[],storefront:null,serverRegion:null};
+    }
     let all=[...initial.apps],rawCount=all.length;
     const primary=primaryPackage(query),alt=alternateQuery(query);
     const hasPrimary=()=>primary&&all.some(a=>a.packageName===primary);
     const extra=alt||packageHints(primary).find(name=>name.toLowerCase()!==query.toLowerCase());
-    if(extra&&(primary?!hasPrimary():!rankRelevant(all,query).length)){
+    if(extra&&(initialError||primary?!hasPrimary():!rankRelevant(all,query).length)){
         try {
             const fallback=await client.search(extra);
-            if(fallback.storefront===initial.storefront){
+            if(!initial.storefront||fallback.storefront===initial.storefront){
+                if(!initial.storefront)initial=fallback;
                 rawCount+=fallback.apps.length;
                 all.push(...fallback.apps);
             }
         } catch(error) {
-            if(!rankRelevant(all,query).length||error.code==="RATE_LIMITED")throw error;
+            if(error.code==="RATE_LIMITED")throw error;
+            if(!initialError&&!rankRelevant(all,query).length)initialError=error;
         }
     }
     if(primary&&!hasPrimary()&&resolveExact){
         try {
             const detail=await resolveExact(primary);
-            if(detail.storefront===initial.storefront){all.push(detail.app);rawCount++;}
+            if(!initial.storefront||detail.storefront===initial.storefront){
+                if(!initial.storefront)initial={...initial,storefront:detail.storefront,serverRegion:detail.serverRegion};
+                all.push(detail.app);rawCount++;
+            }
         }catch(error){
-            if(!["NOT_FOUND","PACKAGE_MISMATCH","DELIVERY_UNAVAILABLE"].includes(error.code)&&!rankRelevant(all,query).length)throw error;
+            if(error.code==="RATE_LIMITED")throw error;
+            if(!["NOT_FOUND","PACKAGE_MISMATCH","DELIVERY_UNAVAILABLE"].includes(error.code)&&!rankRelevant(all,query).length)initialError??=error;
         }
     }
     const unique=[...new Map(all.map(app=>[app.appId,app])).values()];
     const apps=rankRelevant(unique,query);
-    return {...initial,apps,upstreamCount:rawCount,filteredCount:unique.length-apps.length};
+    if(initialError&&!apps.length)throw initialError;
+    return {...initial,apps,upstreamCount:rawCount,filteredCount:unique.length-apps.length,degraded:Boolean(initialError)};
 }
