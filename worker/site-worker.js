@@ -129,9 +129,24 @@ export function createWorker(defaultClient = null, makeClient = region => create
                         // One bounded RU request before EU discovery: avoid
                         // repeated full text searches against a broken RU edge.
                         const direct=await client.search(q.value);
-                        const apps=rankRelevant(direct.apps,q.value);
-                        result={...direct,apps,upstreamCount:direct.apps.length,
-                            filteredCount:direct.apps.length-apps.length,degraded:false};
+                        let candidates=direct.apps;
+                        // The top results for 'VK' are often secondary VK apps.
+                        // Search the official Russian spelling to recover the
+                        // main VK app, without adding an extra request for all
+                        // other RU name searches.
+                        if(/^(?:vk|vkontakte)$/i.test(q.value)
+                            && !candidates.some(app=>app.packageName==="com.vkontakte.android")) {
+                            try {
+                                const extra=await client.search("ВКонтакте");
+                                if(extra.storefront===direct.storefront) candidates=[...candidates,...extra.apps];
+                            } catch(error) {
+                                if(error.code==="RATE_LIMITED")throw error;
+                            }
+                        }
+                        candidates=[...new Map(candidates.map(app=>[app.appId,app])).values()];
+                        const apps=rankRelevant(candidates,q.value);
+                        result={...direct,apps,upstreamCount:candidates.length,
+                            filteredCount:candidates.length-apps.length,degraded:false};
                     } else result=await searchRelevant(client,q.value,pkg=>exact(client,pkg));
                 }catch(error){
                     if(error.code==="RATE_LIMITED")throw error;
