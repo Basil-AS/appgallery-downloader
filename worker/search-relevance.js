@@ -72,7 +72,7 @@ export async function searchRelevant(client,query,resolveExact){
     const primary=primaryPackage(query),alt=alternateQuery(query);
     const hasPrimary=()=>primary&&all.some(a=>a.packageName===primary);
     const extra=alt||packageHints(primary).find(name=>name.toLowerCase()!==query.toLowerCase());
-    if(extra&&(initialError||primary?!hasPrimary():!rankRelevant(all,query).length)){
+    if(extra && (initialError || (primary ? !hasPrimary() : !rankRelevant(all,query).length))){
         try {
             const fallback=await client.search(extra);
             if(!initial.storefront||fallback.storefront===initial.storefront){
