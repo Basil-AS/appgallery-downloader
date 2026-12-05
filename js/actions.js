@@ -1,4 +1,4 @@
-import { api } from "../api-patch.js?v=20261203-8";
+import { api } from "../api-patch.js?v=20261205-1";
 import { parseInput } from "./common.js";
 import { renderResults, renderDetails, renderDelivery } from "./render.js?v=20261203-8";
 export function setup(dom) {
