@@ -31,3 +31,20 @@ test("AppGallery site uses supplied red icon, included in worker build",()=>{
   const png=readFileSync(new URL("../favicon.png",import.meta.url));
   assert.equal(png.subarray(0,8).toString("hex"),"89504e470d0a1a0a");
 });
+
+test("RU client propagates the overall search cancellation to Huawei fetch",async()=>{
+  const controller=new AbortController();
+  let requests=0;
+  const client=createClient(async(url,init)=>{
+    const body=Object.fromEntries(init.body);
+    if(body.method==="client.front2")return Response.json({sign:"sign",serviceZone:"RU"});
+    requests++;
+    return new Promise((_,reject)=>{
+      init.signal.addEventListener("abort",()=>reject(new DOMException("aborted","AbortError")),{once:true});
+    });
+  },{region:"ru",signal:controller.signal});
+  const pending=client.search("ВК");
+  setTimeout(()=>controller.abort(),40);
+  await assert.rejects(pending,{code:"SEARCH_TIMEOUT"});
+  assert.equal(requests,1,"do not retry after cancellation");
+});

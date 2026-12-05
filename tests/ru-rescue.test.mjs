@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createWorker } from "../worker/site-worker.js";
 import { ApiError } from "../worker/appgallery.js";
+import { ruSupplementalQueries, rankRelevant } from "../worker/search-relevance.js";
 
 const vk={appId:"C101104117",packageName:"com.vkontakte.android",name:"ВКонтакте: музыка, видео, чаты",versionName:"10.0"};
 const unrelated={appId:"C109999999",packageName:"com.example.other",name:"ВКонтакте Подделка"};
@@ -92,4 +93,63 @@ test("RU VK alias searches the primary app name after unrelated short-name match
   assert.equal(data.storefront,"RU");
   assert.equal(data.apps[0].packageName,"com.vkontakte.android");
   assert.deepEqual(queries,["VK","ВКонтакте"]);
+});
+
+test("RU short Cyrillic aliases and generic transliteration use real catalog searches",()=>{
+  assert.deepEqual(ruSupplementalQueries("ВК",[]),["ВКонтакте","VK"]);
+  assert.deepEqual(ruSupplementalQueries("VK",[]),["ВКонтакте"]);
+  assert.deepEqual(ruSupplementalQueries("ВК",[vk]),[]);
+  assert.deepEqual(ruSupplementalQueries("Яндекс",[]),["Яндекс Старт","Yandex"]);
+  assert.deepEqual(ruSupplementalQueries("Yandex",[]),["Яндекс Старт"]);
+  assert.deepEqual(ruSupplementalQueries("Телеграм",[]),["telegram"]);
+});
+test("RU Cyrillic ВК recovers official ВКонтакте and ranks it first",async()=>{
+  const queries=[];
+  const related={appId:"C112345678",packageName:"com.vk.vkvideo",name:"VK Видео"};
+  const worker=createWorker(null,region=>{
+    assert.equal(region,"ru");
+    return {search:async q=>{
+      queries.push(q);
+      return {apps:q==="ВК"?[related]:[vk],storefront:"RU",serverRegion:"ru"};
+    }};
+  });
+  const result=await worker.fetch(new Request("https://example.test/api/v1/search?q="+encodeURIComponent("ВК")+"&region=ru"));
+  assert.equal(result.status,200);
+  const data=await result.json();
+  assert.equal(data.storefront,"RU");
+  assert.equal(data.apps[0].packageName,"com.vkontakte.android");
+  assert.deepEqual(queries,["ВК","ВКонтакте"]);
+});
+test("RU Яндекс supplements Direct-only results with official Start listing",async()=>{
+  const queries=[];
+  const direct={appId:"C111",packageName:"ru.yandex.direct",name:"Яндекс Директ"};
+  const start={appId:"C222",packageName:"ru.yandex.searchplugin",name:"Яндекс Старт"};
+  const worker=createWorker(null,region=>{
+    assert.equal(region,"ru");
+    return {search:async q=>{
+      queries.push(q);
+      return {apps:q==="Яндекс"?[direct]:[start],storefront:"RU",serverRegion:"ru"};
+    }};
+  });
+  const r=await worker.fetch(new Request("https://example.test/api/v1/search?q="+encodeURIComponent("Яндекс")+"&region=ru"));
+  assert.equal(r.status,200);const result=await r.json();
+  assert.equal(result.storefrontMatches,true);
+  assert.equal(result.apps[0].packageName,"ru.yandex.searchplugin");
+  assert.deepEqual(queries,["Яндекс","Яндекс Старт"]);
+  assert.equal(rankRelevant([direct,start],"Яндекс")[0].packageName,start.packageName);
+});
+test("RU query reaches a hard deadline and aborts upstream instead of hanging",async()=>{
+  const observed={aborted:false};
+  const worker=createWorker(null,(region,opts)=>{
+    assert.equal(region,"ru");assert.ok(opts.signal);
+    return {search:async()=>new Promise((resolve,reject)=>{
+      opts.signal.addEventListener("abort",()=>{observed.aborted=true;reject(new ApiError("SEARCH_TIMEOUT","deadline",504));},{once:true});
+    })};
+  },{textSearchTimeoutMs:40});
+  const started=Date.now();
+  const response=await worker.fetch(new Request("https://example.test/api/v1/search?q="+encodeURIComponent("ВК")+"&region=ru"));
+  assert.equal(response.status,504);
+  assert.equal((await response.json()).error.code,"SEARCH_TIMEOUT");
+  assert.equal(observed.aborted,true);
+  assert.ok(Date.now()-started<1000,"deadline must terminate promptly");
 });

@@ -86,7 +86,7 @@ async function boundedText(response, limit) {
         }
     } finally { reader.releaseLock(); }
 }
-export function createClient(fetcher = fetch, { region = "auto" } = {}) {
+export function createClient(fetcher = fetch, { region = "auto", signal: requestSignal = null } = {}) {
     if (!Object.hasOwn(REGION_PROFILES,region)) throw new ApiError("INVALID_REGION","Unknown AppGallery region",400);
     const profile=REGION_PROFILES[region];
     const fields={...(profile?.fields || {})};
@@ -94,6 +94,7 @@ export function createClient(fetcher = fetch, { region = "auto" } = {}) {
     const knownPackages = new Map();
     async function post(host, params) {
         const method=params.method;
+        if(requestSignal?.aborted)throw new ApiError("SEARCH_TIMEOUT","AppGallery search deadline exceeded",504);
         // The RU search endpoint may terminate larger streams prematurely.
         // Keep RU requests short and do not multiply long upstream retries.
         const fragileRuSearch = region==="ru" && method==="client.getTabDetail";
@@ -103,8 +104,9 @@ export function createClient(fetcher = fetch, { region = "auto" } = {}) {
         for (let attempt=0;attempt<maxAttempts;attempt++) {
             let response;
             try {
-                response = await fetcher(`https://${host}${API_PATH}`, { method: "POST", headers: { "User-Agent": CLIENT.userAgent, Accept: "application/json", "Accept-Encoding": "identity", "Content-Type": "application/x-www-form-urlencoded" }, body, redirect: "manual", signal: AbortSignal.timeout(fragileRuSearch ? 7000 : 12000) });
+                response = await fetcher(`https://${host}${API_PATH}`, { method: "POST", headers: { "User-Agent": CLIENT.userAgent, Accept: "application/json", "Accept-Encoding": "identity", "Content-Type": "application/x-www-form-urlencoded" }, body, redirect: "manual", signal: requestSignal ? AbortSignal.any([requestSignal,AbortSignal.timeout(fragileRuSearch ? 6000 : 9000)]) : AbortSignal.timeout(fragileRuSearch ? 6000 : 9000) });
             } catch {
+                if(requestSignal?.aborted)throw new ApiError("SEARCH_TIMEOUT","AppGallery search deadline exceeded",504);
                 failure=new ApiError("UPSTREAM_UNAVAILABLE","AppGallery connection failed ("+method+")");
             }
             if(response){
@@ -125,6 +127,7 @@ export function createClient(fetcher = fetch, { region = "auto" } = {}) {
                             if(!kind&&(!data||typeof data!=="object"||Array.isArray(data)))kind="unexpected JSON structure";
                         }
                     }catch(error){
+                        if(requestSignal?.aborted)throw new ApiError("SEARCH_TIMEOUT","AppGallery search deadline exceeded",504);
                         if(error instanceof ApiError&&error.code==="RESPONSE_TOO_LARGE")throw error;
                         kind="interrupted response";
                     }
@@ -133,6 +136,7 @@ export function createClient(fetcher = fetch, { region = "auto" } = {}) {
                     console.warn(JSON.stringify({event:"appgallery_invalid_response",method,serverRegion:serverRegion(host),kind,attempt:attempt+1}));
                 }
             }
+            if(requestSignal?.aborted)throw new ApiError("SEARCH_TIMEOUT","AppGallery search deadline exceeded",504);
             if(attempt + 1 < maxAttempts)await new Promise(resolve=>setTimeout(resolve,200));
         }
         throw failure;
@@ -171,6 +175,7 @@ export function createClient(fetcher = fetch, { region = "auto" } = {}) {
         const limits = region==="ru" ? ["8","4"] : ["25"];
         let lastError;
         for (const maxResults of limits) {
+            if(requestSignal?.aborted)throw new ApiError("SEARCH_TIMEOUT","AppGallery search deadline exceeded",504);
             try {
                 const { raw, storefront, serverRegion } = await call("client.getTabDetail",
                     { uri: `searchApp|${query}`, maxResults, reqPageNum: "1", isSupportPage: "1" });
@@ -183,6 +188,7 @@ export function createClient(fetcher = fetch, { region = "auto" } = {}) {
                 return { apps, storefront, serverRegion };
             } catch (error) {
                 lastError=error;
+                if(requestSignal?.aborted)throw new ApiError("SEARCH_TIMEOUT","AppGallery search deadline exceeded",504);
                 if(region!=="ru" || !["INVALID_RESPONSE","UPSTREAM_UNAVAILABLE","RESPONSE_TOO_LARGE"].includes(error?.code))
                     throw error;
             }
