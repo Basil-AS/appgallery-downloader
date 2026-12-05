@@ -138,7 +138,7 @@ export function createWorker(defaultClient = null, makeClient = (region, opts = 
                     const detail = q.kind === "id" ? await client.details(q.value) : await exact(client, q.value);
                     return success({ apps: [detail.app], downloadAvailable: Boolean(detail.url && detail.app.versionName), storefront: detail.storefront, requestedRegion, serverRegion: detail.serverRegion ?? null, complete: true });
                 }
-                return boundedSearch(async signal=>{
+                return await boundedSearch(async signal=>{
                     const client=getClient(requestedRegion,signal);
                     const start=Date.now();
                     let result,searchError=null, variantsTried=0;
