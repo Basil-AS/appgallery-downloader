@@ -41,6 +41,11 @@ export function ruSupplementalQueries(query, foundApps = []) {
     } else if(key==="yandeks" || key==="yandex") {
         if(present("ru.yandex.searchplugin") || present("com.yandex.searchapp"))return [];
         alternatives=["Яндекс Старт","Yandex"];
+    } else if(/[А-Яа-яЁё]/u.test(query)) {
+        // Other Russian queries may have catalog names only in Latin letters.
+        // Transliteration is used for discovery, not as a fabricated result.
+        const roman=plain(query).replace(/\\s+/g," ").trim();
+        if(roman && roman!==original)alternatives=[roman];
     }
     return alternatives.filter(variant=>variant.toLowerCase()!==original);
 }
