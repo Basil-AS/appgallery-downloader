@@ -26,6 +26,25 @@ function primaryPackage(query){
     return key==="vk"||key==="vkontakte"?"com.vkontakte.android":null;
 }
 const aliases=Object.freeze({vk:["vk","vkontakte"],vkontakte:["vk","vkontakte"],yandex:["yandex","yandeks"],yandeks:["yandex","yandeks"],"2gis":["2gis","dgis","dublgis"]});
+
+// Russian Huawei short queries often return only sibling apps. Supplement the
+// *real* RU search with alternate spelling/official names; never manufacture
+// catalog entries or borrow an app from a foreign storefront.
+export function ruSupplementalQueries(query, foundApps = []) {
+    const key=words(query).join(" ");
+    const present=pkg=>foundApps.some(app=>app.packageName===pkg);
+    const original=String(query??"").normalize("NFKC").trim().toLowerCase();
+    let alternatives=[];
+    if(key==="vk" || key==="vkontakte") {
+        if(present("com.vkontakte.android"))return [];
+        alternatives=["ВКонтакте","VK"];
+    } else if(key==="yandeks" || key==="yandex") {
+        if(!present("ru.yandex.searchplugin")&&!present("com.yandex.searchapp"))alternatives.push("Яндекс Старт");
+        if(!present("com.yandex.browser"))alternatives.push("Yandex");
+    }
+    return alternatives.filter(variant=>variant.toLowerCase()!==original);
+}
+
 function wordMatch(hay,needle){
     const choices=Object.hasOwn(aliases,needle)?aliases[needle]:[needle];
     for(const word of choices){
@@ -39,6 +58,10 @@ export function relevance(app,query){
     const q=words(query), name=words(app.name), pkg=words(app.packageName);
     if(!q.length||!app.appId)return 0;
     if(app.packageName===primaryPackage(query))return 2000;
+    // For a broad Yandex brand query, rank the real main app above
+    // narrower siblings such as Yandex Direct, if Huawei returned it.
+    if(["yandeks","yandex"].includes(q.join(" ")) &&
+        ["ru.yandex.searchplugin","com.yandex.searchapp"].includes(app.packageName))return 1500;
     let score=0;
     for(const term of q){
         const title=Math.max(0,...name.map(word=>wordMatch(word,term)));
