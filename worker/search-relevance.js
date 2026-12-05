@@ -39,8 +39,8 @@ export function ruSupplementalQueries(query, foundApps = []) {
         if(present("com.vkontakte.android"))return [];
         alternatives=["ВКонтакте","VK"];
     } else if(key==="yandeks" || key==="yandex") {
-        if(!present("ru.yandex.searchplugin")&&!present("com.yandex.searchapp"))alternatives.push("Яндекс Старт");
-        if(!present("com.yandex.browser"))alternatives.push("Yandex");
+        if(present("ru.yandex.searchplugin") || present("com.yandex.searchapp"))return [];
+        alternatives=["Яндекс Старт","Yandex"];
     }
     return alternatives.filter(variant=>variant.toLowerCase()!==original);
 }
