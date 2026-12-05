@@ -44,7 +44,7 @@ export function ruSupplementalQueries(query, foundApps = []) {
     } else if(/[А-Яа-яЁё]/u.test(query)) {
         // Other Russian queries may have catalog names only in Latin letters.
         // Transliteration is used for discovery, not as a fabricated result.
-        const roman=plain(query).replace(/\\s+/g," ").trim();
+        const roman=(plain(query).match(/[a-z0-9]+/g)||[]).join(" ");
         if(roman && roman!==original)alternatives=[roman];
     }
     return alternatives.filter(variant=>variant.toLowerCase()!==original);
