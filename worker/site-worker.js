@@ -1,8 +1,22 @@
 import { parseInput, APP_ID_RE, PACKAGE_RE, FAMILY_VERSION } from "../js/common.js";
 import { ApiError, createClient, REGION_PROFILES, isTrustedApkUrl } from "./appgallery.js";
-import { searchRelevant, packageHints, rankRelevant } from "./search-relevance.js";
+import { searchRelevant, packageHints, rankRelevant, ruSupplementalQueries } from "./search-relevance.js";
 const DEFAULT_ORIGINS = ["https://basil-as.github.io", "http://localhost:8000", "http://localhost:8080", "http://127.0.0.1:8000", "http://127.0.0.1:8080"];
 const API_VERSION = "1";
+const DEFAULT_SEARCH_BUDGET_MS = 16000;
+async function boundedSearch(fn, timeoutMs) {
+    const controller=new AbortController();
+    let timer;
+    const timeout=new Promise((_, reject)=>{
+        timer=setTimeout(()=>{
+            controller.abort();
+            reject(new ApiError("SEARCH_TIMEOUT","AppGallery search timed out; try a specific application name or package name",504));
+        },timeoutMs);
+    });
+    try { return await Promise.race([fn(controller.signal),timeout]); }
+    finally { clearTimeout(timer); controller.abort(); }
+}
+
 const capabilities = { search: true, exactPackage: true, prefixCandidates: true, appId: true, apk: true, splits: false, abiSelection: false, versionHistory: false, regionSelection: true, regionSelectionMode: "server" };
 function cors(request, env) {
     const origin = request.headers.get("Origin");
@@ -91,10 +105,12 @@ function apkResponse(detail,headers){
     return new Response(null,{status:302,headers:{...headers,Location:detail.url,"Cache-Control":"no-store","Referrer-Policy":"no-referrer","X-Content-Type-Options":"nosniff"}});
 }
 const runtimeFetch=(url,init)=>globalThis.fetch(url,init);
-export function createWorker(defaultClient = null, makeClient = region => createClient(runtimeFetch,{region})) {
-    function getClient(region) {
+export function createWorker(defaultClient = null, makeClient = (region, opts = {}) => createClient(runtimeFetch,{region,...opts}), options = {}) {
+    const timeoutMs=Number.isFinite(options.textSearchTimeoutMs)
+        ? Math.min(20000,Math.max(20,options.textSearchTimeoutMs)) : DEFAULT_SEARCH_BUDGET_MS;
+    function getClient(region, signal = null) {
         if (!Object.hasOwn(REGION_PROFILES,region)) throw bad("region must be auto, eu, ru, cn or asia");
-        return region==="auto"&&defaultClient?defaultClient:makeClient(region);
+        return region==="auto"&&defaultClient?defaultClient:makeClient(region,signal?{signal}:{});
     }
     return { async fetch(request, env = {}) {
         const url = new URL(request.url);
@@ -115,56 +131,73 @@ export function createWorker(defaultClient = null, makeClient = region => create
                 if (!allowed) throw new ApiError("RATE_LIMITED", "Too many requests", 429);
             }
             const requestedRegion = (url.searchParams.get("region") || "auto").toLowerCase();
-            const client = getClient(requestedRegion);
             if (url.pathname === "/api/v1/search") {
                 const q = parse(url.searchParams.get("q"));
                 if (q.kind === "id" || q.kind === "package") {
+                    const client=getClient(requestedRegion);
                     const detail = q.kind === "id" ? await client.details(q.value) : await exact(client, q.value);
                     return success({ apps: [detail.app], downloadAvailable: Boolean(detail.url && detail.app.versionName), storefront: detail.storefront, requestedRegion, serverRegion: detail.serverRegion ?? null, complete: true });
                 }
-                let result,searchError=null;
-                try {
-                    if(q.kind==="prefix")result=await client.search(q.value);
-                    else if(requestedRegion==="ru") {
-                        // One bounded RU request before EU discovery: avoid
-                        // repeated full text searches against a broken RU edge.
-                        const direct=await client.search(q.value);
-                        let candidates=direct.apps;
-                        // The top results for 'VK' are often secondary VK apps.
-                        // Search the official Russian spelling to recover the
-                        // main VK app, without adding an extra request for all
-                        // other RU name searches.
-                        if(/^(?:vk|vkontakte)$/i.test(q.value)
-                            && !candidates.some(app=>app.packageName==="com.vkontakte.android")) {
-                            try {
-                                const extra=await client.search("ВКонтакте");
-                                if(extra.storefront===direct.storefront) candidates=[...candidates,...extra.apps];
-                            } catch(error) {
-                                if(error.code==="RATE_LIMITED")throw error;
-                            }
-                        }
-                        candidates=[...new Map(candidates.map(app=>[app.appId,app])).values()];
-                        const apps=rankRelevant(candidates,q.value);
-                        result={...direct,apps,upstreamCount:candidates.length,
-                            filteredCount:candidates.length-apps.length,degraded:false};
-                    } else result=await searchRelevant(client,q.value,pkg=>exact(client,pkg));
-                }catch(error){
-                    if(error.code==="RATE_LIMITED")throw error;
-                    searchError=error;
-                }
-                if(requestedRegion==="ru" && q.kind==="name" && (!result || !result.apps.length)) {
+                return boundedSearch(async signal=>{
+                    const client=getClient(requestedRegion,signal);
+                    const start=Date.now();
+                    let result,searchError=null, variantsTried=0;
                     try {
-                        const rescued=await verifiedRuCandidates(client,makeClient("eu"),q.value);
-                        if(rescued.apps.length)result=rescued;
+                        if(q.kind==="prefix")result=await client.search(q.value);
+                        else if(requestedRegion==="ru") {
+                            let direct=null;
+                            try { direct=await client.search(q.value); }
+                            catch(error) {
+                                if(error.code==="RATE_LIMITED"||error.code==="SEARCH_TIMEOUT")throw error;
+                                searchError=error;
+                            }
+                            let candidates=[...(direct?.apps||[])];
+                            const attempted=new Set();
+                            for(let i=0;i<2;i++){
+                                const alternative=ruSupplementalQueries(q.value,candidates)
+                                    .find(name=>!attempted.has(name.toLowerCase()));
+                                if(!alternative||signal.aborted)break;
+                                attempted.add(alternative.toLowerCase());
+                                variantsTried++;
+                                try {
+                                    const extra=await client.search(alternative);
+                                    if(!direct)direct=extra;
+                                    if(extra.storefront===direct.storefront && extra.serverRegion===direct.serverRegion)
+                                        candidates.push(...extra.apps);
+                                    candidates=[...new Map(candidates.map(app=>[app.appId,app])).values()];
+                                } catch(error) {
+                                    if(error.code==="RATE_LIMITED"||error.code==="SEARCH_TIMEOUT")throw error;
+                                    searchError??=error;
+                                }
+                            }
+                            if(!direct)throw searchError;
+                            candidates=[...new Map(candidates.map(app=>[app.appId,app])).values()];
+                            const apps=rankRelevant(candidates,q.value);
+                            result={...direct,apps,upstreamCount:candidates.length,
+                                filteredCount:candidates.length-apps.length,degraded:Boolean(searchError)};
+                        } else result=await searchRelevant(client,q.value,pkg=>exact(client,pkg));
                     }catch(error){
-                        if(error.code==="RATE_LIMITED")throw error;
-                        searchError??=error;
+                        if(error.code==="RATE_LIMITED"||error.code==="SEARCH_TIMEOUT")throw error;
+                        searchError=error;
                     }
-                }
-                if(!result)throw searchError;
-                const apps = q.kind === "prefix" ? result.apps.filter(a => a.packageName?.startsWith(q.value)) : result.apps;
-                return success({ apps, storefront: result.storefront, requestedRegion, serverRegion: result.serverRegion ?? null, complete: false, upstreamCount: result.upstreamCount??result.apps.length, filteredCount: result.filteredCount??result.apps.length-apps.length, ...(result.discoveryRegion?{discoveryRegion:result.discoveryRegion,verifiedRegion:result.verifiedRegion}:{}), ...(result.fallbackRegion?{fallbackRegion:result.fallbackRegion,fallbackReason:result.fallbackReason}:{}), degraded:Boolean(result.degraded) });
+                    if(requestedRegion==="ru" && q.kind==="name" && (!result || !result.apps.length) && !signal.aborted) {
+                        try {
+                            const rescued=await verifiedRuCandidates(client,makeClient("eu",{signal}),q.value);
+                            if(rescued.apps.length)result=rescued;
+                        }catch(error){
+                            if(error.code==="RATE_LIMITED"||error.code==="SEARCH_TIMEOUT")throw error;
+                            searchError??=error;
+                        }
+                    }
+                    if(!result)throw searchError||new ApiError("NOT_FOUND","No matching AppGallery applications found",404);
+                    const apps = q.kind === "prefix" ? result.apps.filter(a => a.packageName?.startsWith(q.value)) : result.apps;
+                    console.info(JSON.stringify({event:"appgallery_search_complete",region:requestedRegion,
+                        script:/\\p{Script=Cyrillic}/u.test(q.value)?"cyrillic":"other",
+                        elapsedMs:Date.now()-start,variantsTried,results:apps.length,degraded:Boolean(result.degraded)}));
+                    return success({ apps, storefront: result.storefront, requestedRegion, serverRegion: result.serverRegion ?? null, complete: false, upstreamCount: result.upstreamCount??result.apps.length, filteredCount: result.filteredCount??result.apps.length-apps.length, ...(result.discoveryRegion?{discoveryRegion:result.discoveryRegion,verifiedRegion:result.verifiedRegion}:{}), ...(result.fallbackRegion?{fallbackRegion:result.fallbackRegion,fallbackReason:result.fallbackReason}:{}), degraded:Boolean(result.degraded) });
+                },timeoutMs);
             }
+            const client=getClient(requestedRegion);
             const id = url.searchParams.get("id"), pkg = url.searchParams.get("package");
             if ((!id && !pkg) || (id && !APP_ID_RE.test(id)) || (pkg && !PACKAGE_RE.test(pkg))) throw bad("Specify valid id (C...) or package");
             const detail = id ? await client.details(id) : await exact(client, pkg);
