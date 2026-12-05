@@ -7,7 +7,7 @@ const expected={ru:"RU",eu:"DE",asia:"SG",cn:"CN"}[region];
 if(api!=="direct"){
  let deployed=false;
  for(let i=0;i<30;i++){
-  try{if((await apiRequest(api,"/api/health")).regionTransport==="request-scoped-v8"){deployed=true;break}}catch{}
+  try{if((await apiRequest(api,"/api/health")).regionTransport==="request-scoped-v9"){deployed=true;break}}catch{}
   await new Promise(resolve=>setTimeout(resolve,3000));
  }
  assert.ok(deployed,"New Worker must be published");
@@ -15,6 +15,7 @@ if(api!=="direct"){
 const tests=[
  ["ВКонтакте",a=>a.packageName==="com.vkontakte.android"],
  ["VK",a=>a.packageName==="com.vkontakte.android"],
+ ["ВК",a=>a.packageName==="com.vkontakte.android"],
  ["Яндекс",a=>/(^|\.)yandex/.test(a.packageName||"")],
  ["Yandex",a=>/(^|\.)yandex/.test(a.packageName||"")],
  ["Telegram",a=>/^org\.telegram\.messenger(?:\.|$)/.test(a.packageName||"")],
@@ -25,7 +26,9 @@ let failed=0,results=[];
 function record(row){console.log(JSON.stringify({api:api==="direct"?"direct":"production",region,...row}));results.push(row)}
 for(const [q,match]of tests){
  try{
+   const started=Date.now();
    const d=await apiRequest(api,"/api/v1/search",{q,region});
+   assert.ok(Date.now()-started<21000,"Search exceeded 21s: "+q);
    assert.equal(d.storefront,expected);assert.equal(d.requestedStorefront,expected);assert.equal(d.storefrontMatches,true);
    assert.equal(d.serverRegion,region);
    assert.ok(d.apps.every(a=>relevance(a,q)>0),"Unrelated recommendation escaped filter");
