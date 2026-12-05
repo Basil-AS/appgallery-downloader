@@ -192,7 +192,7 @@ export function createWorker(defaultClient = null, makeClient = (region, opts = 
                     if(!result)throw searchError||new ApiError("NOT_FOUND","No matching AppGallery applications found",404);
                     const apps = q.kind === "prefix" ? result.apps.filter(a => a.packageName?.startsWith(q.value)) : result.apps;
                     console.info(JSON.stringify({event:"appgallery_search_complete",region:requestedRegion,
-                        script:/\\p{Script=Cyrillic}/u.test(q.value)?"cyrillic":"other",
+                        script:/[А-Яа-яЁё]/u.test(q.value)?"cyrillic":"other",
                         elapsedMs:Date.now()-start,variantsTried,results:apps.length,degraded:Boolean(result.degraded)}));
                     return success({ apps, storefront: result.storefront, requestedRegion, serverRegion: result.serverRegion ?? null, complete: false, upstreamCount: result.upstreamCount??result.apps.length, filteredCount: result.filteredCount??result.apps.length-apps.length, ...(result.discoveryRegion?{discoveryRegion:result.discoveryRegion,verifiedRegion:result.verifiedRegion}:{}), ...(result.fallbackRegion?{fallbackRegion:result.fallbackRegion,fallbackReason:result.fallbackReason}:{}), degraded:Boolean(result.degraded) });
                 },timeoutMs);
