@@ -3,6 +3,7 @@
   "name": "appgallery-downloader",
   "main": "./worker/site-worker.js",
   "compatibility_date": "2026-09-01",
+  "placement": { "region": "aws:us-west-1" },
   "assets": {
     "directory": "./dist",
     "binding": "ASSETS",

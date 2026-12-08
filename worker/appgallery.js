@@ -72,19 +72,33 @@ export function parseDetails(raw, id) {
 }
 function deviceId() { return Array.from(crypto.getRandomValues(new Uint8Array(32)), x => x.toString(16).padStart(2, "0")).join(""); }
 function common(id) { return { ver: "1.1", locale: "en_US", serviceType: "0", ts: String(Date.now()), net: "1", brand: "google", manufacturer: "Google", subBrand: "0", deviceId: id, deviceIdType: "9" }; }
-async function boundedText(response, limit) {
+// Fetch may resolve at HTTP headers while the upstream body stalls.
+// Bound stream reads independently of fetch's abort propagation.
+function untilAbort(task, signal) {
+    if(!signal)return task;
+    if(signal.aborted){void Promise.resolve(task).catch(()=>{});return Promise.reject(signal.reason);}
+    let listener;
+    const stopped=new Promise((_,reject)=>{
+        listener=()=>reject(signal.reason);
+        signal.addEventListener("abort",listener,{once:true});
+    });
+    return Promise.race([task,stopped]).finally(()=>signal.removeEventListener("abort",listener));
+}
+function discard(body){if(body)void body.cancel().catch(()=>{});}
+async function boundedText(response, limit, signal = null) {
     if (!response.body) return "";
     const reader = response.body.getReader(), decoder = new TextDecoder();
     let size = 0, output = "";
     try {
         while (true) {
-            const { done, value } = await reader.read();
+            const { done, value } = await untilAbort(reader.read(),signal);
             if (done) return output + decoder.decode();
             size += value.byteLength;
-            if (size > limit) { await reader.cancel(); throw new ApiError("RESPONSE_TOO_LARGE", "AppGallery response exceeds the configured byte limit"); }
+            if (size > limit) { throw new ApiError("RESPONSE_TOO_LARGE", "AppGallery response exceeds the configured byte limit"); }
             output += decoder.decode(value, { stream: true });
         }
-    } finally { reader.releaseLock(); }
+    } catch(error) { void reader.cancel().catch(()=>{}); throw error; }
+    finally { reader.releaseLock(); }
 }
 export function createClient(fetcher = fetch, { region = "auto", signal: requestSignal = null } = {}) {
     if (!Object.hasOwn(REGION_PROFILES,region)) throw new ApiError("INVALID_REGION","Unknown AppGallery region",400);
@@ -103,22 +117,23 @@ export function createClient(fetcher = fetch, { region = "auto", signal: request
         let failure;
         for (let attempt=0;attempt<maxAttempts;attempt++) {
             let response;
+            const attemptSignal=requestSignal?AbortSignal.any([requestSignal,AbortSignal.timeout(fragileRuSearch?6000:9000)]):AbortSignal.timeout(fragileRuSearch?6000:9000);
             try {
-                response = await fetcher(`https://${host}${API_PATH}`, { method: "POST", headers: { "User-Agent": CLIENT.userAgent, Accept: "application/json", "Accept-Encoding": "identity", "Content-Type": "application/x-www-form-urlencoded" }, body, redirect: "manual", signal: requestSignal ? AbortSignal.any([requestSignal,AbortSignal.timeout(fragileRuSearch ? 6000 : 9000)]) : AbortSignal.timeout(fragileRuSearch ? 6000 : 9000) });
+                response = await untilAbort(fetcher(`https://${host}${API_PATH}`, { method: "POST", headers: { "User-Agent": CLIENT.userAgent, Accept: "application/json", "Accept-Encoding": "identity", "Content-Type": "application/x-www-form-urlencoded" }, body, redirect: "manual", signal: attemptSignal }),attemptSignal);
             } catch {
                 if(requestSignal?.aborted)throw new ApiError("SEARCH_TIMEOUT","AppGallery search deadline exceeded",504);
                 failure=new ApiError("UPSTREAM_UNAVAILABLE","AppGallery connection failed ("+method+")");
             }
             if(response){
-                if(response.status===429){await response.body?.cancel();throw new ApiError("RATE_LIMITED","AppGallery rate limit",429);}
+                if(response.status===429){discard(response.body);throw new ApiError("RATE_LIMITED","AppGallery rate limit",429);}
                 if(!response.ok){
-                    await response.body?.cancel();
+                    discard(response.body);
                     failure=new ApiError("UPSTREAM_UNAVAILABLE","AppGallery HTTP "+response.status+" ("+method+")");
                     if(![502,503,504].includes(response.status))throw failure;
                 }else{
                     let data,kind;
                     try{
-                        const raw=await boundedText(response,2*1024*1024);
+                        const raw=await boundedText(response,2*1024*1024,attemptSignal);
                         const trimmed=raw.trim();
                         if(!trimmed)kind="empty response";
                         else if(trimmed.startsWith("<"))kind="HTML instead of JSON";
@@ -221,14 +236,15 @@ export function createClient(fetcher = fetch, { region = "auto", signal: request
         let current = target;
         const seen = new Set(), cookies = new Map();
         for (let hop=0; hop<5; hop++) {
-            if (!safe(current)) return null;
+            if (requestSignal?.aborted || !safe(current)) return null;
             // Anonymous cookies scoped to the exact HTTPS host and applicable paths.
             const cookie=[...cookies.values()].filter(c=>c.host===current.hostname && (current.pathname===c.path || current.pathname.startsWith(c.path.endsWith("/")?c.path:c.path+"/"))).map(c=>c.name+"="+c.value).join("; ");
             const key=current.href+"\n"+cookie;
             if(seen.has(key))return null;
             seen.add(key);
             let response;
-            try { response = await fetcher(current, { redirect: "manual", signal: AbortSignal.timeout(8000), headers: { Accept: "text/html,application/xhtml+xml", "User-Agent": "Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Mobile Safari/537.36", "Accept-Language":"en-US,en;q=0.9", ...(cookie?{Cookie:cookie}:{}) } }); }
+            const redirectSignal=requestSignal?AbortSignal.any([requestSignal,AbortSignal.timeout(8000)]):AbortSignal.timeout(8000);
+            try { response = await untilAbort(fetcher(current, { redirect: "manual", signal: redirectSignal, headers: { Accept: "text/html,application/xhtml+xml", "User-Agent": "Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Mobile Safari/537.36", "Accept-Language":"en-US,en;q=0.9", ...(cookie?{Cookie:cookie}:{}) } }),redirectSignal); }
             catch { return null; }
             for(const line of response.headers.getSetCookie?.() || []){
                 const [pair,...attrs]=line.split(";").map(x=>x.trim());
@@ -242,16 +258,16 @@ export function createClient(fetcher = fetch, { region = "auto", signal: request
             }
             if ([301,302,303,307,308].includes(response.status)) {
                 const location = response.headers.get("location");
-                await response.body?.cancel();
+                discard(response.body);
                 if (!location) return null;
                 const id = parseLink(location, current);
                 if (id) return id;
                 try { current = new URL(location, current); } catch { return null; }
                 continue;
             }
-            if (!response.ok) { await response.body?.cancel(); return null; }
+            if (!response.ok) { discard(response.body); return null; }
             try {
-                const html = await boundedText(response, 256 * 1024);
+                const html = await boundedText(response, 256 * 1024, redirectSignal);
                 const tag = html.match(/<input\b[^>]*\bid\s*=\s*["']redirectUrl["'][^>]*>/i)?.[0] || "";
                 const source = tag.match(/\bvalue\s*=\s*["']([^"']+)["']/i)?.[1] || "";
                 return source ? parseLink(source, current) : null;

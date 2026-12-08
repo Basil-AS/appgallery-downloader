@@ -10,7 +10,7 @@ async function request(path, params = {}, signal) {
     let last;
     for(let attempt=0;attempt<(path==="/api/health"||path==="/api/v1/search"?1:2);attempt++){
         signal?.throwIfAborted();
-        const timeout=AbortSignal.timeout(path==="/api/health"?8000:path==="/api/v1/search"?35000:60000);
+        const timeout=AbortSignal.timeout(path==="/api/health"?8000:55000);
         let response;
         try{
             response=await fetch(url,{signal:signal?AbortSignal.any([signal,timeout]):timeout,cache:"no-store",referrerPolicy:"no-referrer",headers:{Accept:"application/json"}});
