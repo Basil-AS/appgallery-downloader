@@ -139,7 +139,7 @@ try{
       await page.locator("#appgalleryRegionInfo").filter({hasText:"Страна каталога: "+(region==="cn"?"CN":"US")}).waitFor();
       await page.locator("#appCard").getByRole("button",{name:"Получить APK"}).click();
       const btn=page.locator("#delivery").getByRole("link",{name:"Скачать APK"});await btn.waitFor({timeout:15000});
-      const href=new URL(await btn.getAttribute("href"));assert.equal(href.origin,worker);assert.equal(href.pathname,"/api/v1/download");assert.equal(href.searchParams.get("region"),region);assert.equal(href.searchParams.get("package"),pkg);
+      const href=new URL(await btn.getAttribute("href"));assert.equal(href.origin,worker);assert.equal(href.pathname,"/api/v1/download");assert.equal(href.searchParams.get("region"),region==="auto"?"eu":region);assert.equal(href.searchParams.get("package"),pkg);
       const pending=page.waitForEvent("download");await btn.click();const dl=await pending;
       assert.match(dl.suggestedFilename(),/\.apk$/);assert.deepEqual(await readFile(await dl.path()),apk);
     }

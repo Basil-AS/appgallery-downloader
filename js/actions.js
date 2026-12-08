@@ -1,6 +1,6 @@
-import { api } from "../api-patch.js?v=20261208-2";
+import { api } from "../api-patch.js?v=20261208-3";
 import { parseInput } from "./common.js";
-import { renderResults, renderDetails, renderDelivery } from "./render.js?v=20261208-2";
+import { renderResults, renderDetails, renderDelivery } from "./render.js?v=20261208-3";
 export function setup(dom) {
     let controller, sequence = 0;
     const region = () => dom.region?.value || "auto";
