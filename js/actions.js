@@ -1,6 +1,6 @@
-import { api } from "../api-patch.js?v=20261205-1";
+import { api } from "../api-patch.js?v=20261208-2";
 import { parseInput } from "./common.js";
-import { renderResults, renderDetails, renderDelivery } from "./render.js?v=20261203-8";
+import { renderResults, renderDetails, renderDelivery } from "./render.js?v=20261208-2";
 export function setup(dom) {
     let controller, sequence = 0;
     const region = () => dom.region?.value || "auto";
@@ -42,8 +42,9 @@ export function setup(dom) {
                 ? `RU-каталог недоступен или не подтвердил приложения. Показаны результаты каталога ${data.storefront} (Европа), НЕ подтверждённые в RU. Загрузка выбранного приложения будет из ${data.storefront}.`
                 : data.apps.length ? `Найдено: ${data.apps.length}. Каталог: ${data.storefront || "не указан"}.${data.complete ? "" : " Выдача ограничена поиском Huawei."}` : `Релевантных приложений нет в каталоге ${data.storefront || "с неустановленной страной"}.${data.filteredCount ? " Посторонние рекомендации исключены." : ""}`;
             updateRegion(data);
-            renderResults(dom.results, data.apps, app => select(app, data.fallbackRegion || selectedRegion));
-            if (data.apps.length === 1 && ["id", "package"].includes(query.kind)) await select(data.apps[0], selectedRegion, typeof data.downloadAvailable==="boolean"?{...data,app:data.apps[0]}:null);
+            const resolvedRegion=data.fallbackRegion||(selectedRegion==="auto"&&data.serverRegion?data.serverRegion:selectedRegion);
+            renderResults(dom.results, data.apps, app => select(app, resolvedRegion));
+            if (data.apps.length === 1 && (["id", "package"].includes(query.kind)||typeof data.downloadAvailable==="boolean")) await select(data.apps[0], resolvedRegion, typeof data.downloadAvailable==="boolean"?{...data,app:data.apps[0]}:null);
         } catch (error) { if (current(task)) { dom.status.textContent = error.message; if(dom.regionInfo) dom.regionInfo.textContent = "Не удалось получить каталог выбранного сервера."; } }
     }
     dom.region?.addEventListener("change", () => {

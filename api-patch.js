@@ -10,7 +10,7 @@ async function request(path, params = {}, signal) {
     let last;
     for(let attempt=0;attempt<(path==="/api/health"||path==="/api/v1/search"?1:2);attempt++){
         signal?.throwIfAborted();
-        const timeout=AbortSignal.timeout(path==="/api/health"?8000:path==="/api/v1/search"?20000:45000);
+        const timeout=AbortSignal.timeout(path==="/api/health"?8000:path==="/api/v1/search"?35000:60000);
         let response;
         try{
             response=await fetch(url,{signal:signal?AbortSignal.any([signal,timeout]):timeout,cache:"no-store",referrerPolicy:"no-referrer",headers:{Accept:"application/json"}});
@@ -31,7 +31,7 @@ async function request(path, params = {}, signal) {
 }
 export function browserDownloadUrl(result) {
     const url=new URL("/api/v1/download",base());
-    const params={id:result.app.appId,package:result.app.packageName,version:result.app.versionName,versionCode:result.app.versionCode,region:result.requestedRegion||"auto"};
+    const params={id:result.app.appId,package:result.app.packageName,version:result.app.versionName,versionCode:result.app.versionCode,region:result.serverRegion&&result.requestedRegion==="auto"?result.serverRegion:result.requestedRegion||"auto"};
     for(const [key,value] of Object.entries(params))if(value!=null)url.searchParams.set(key,String(value));
     return url.href;
 }

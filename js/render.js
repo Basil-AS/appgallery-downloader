@@ -1,4 +1,4 @@
-import { browserDownloadUrl } from "../api-patch.js?v=20261203-8";
+import { browserDownloadUrl } from "../api-patch.js?v=20261208-2";
 import { formatBytes } from "./family.js";
 const el=(tag,txt,cls)=>{const e=document.createElement(tag);if(txt!=null)e.textContent=txt;if(cls)e.className=cls;return e};
 function safeUrl(s){try{const u=new URL(s);return u.protocol==="https:"&&!u.username&&!u.password?u.href:null}catch{return null}}

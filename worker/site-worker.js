@@ -1,10 +1,10 @@
 import { parseInput, APP_ID_RE, PACKAGE_RE, FAMILY_VERSION } from "../js/common.js";
 import { ApiError, createClient, REGION_PROFILES, isTrustedApkUrl } from "./appgallery.js";
-import { searchRelevant, packageHints, rankRelevant, ruSupplementalQueries } from "./search-relevance.js";
+import { searchRelevant, packageHints, rankRelevant, ruSupplementalQueries, officialIdHint, officialNameHint, observedIdHint } from "./search-relevance.js";
 const DEFAULT_ORIGINS = ["https://basil-as.github.io", "http://localhost:8000", "http://localhost:8080", "http://127.0.0.1:8000", "http://127.0.0.1:8080"];
 const API_VERSION = "1";
-const DEFAULT_SEARCH_BUDGET_MS = 16000;
-async function boundedSearch(fn, timeoutMs) {
+const DEFAULT_SEARCH_BUDGET_MS = 18000;
+async function boundedSearch(fn, timeoutMs, parentSignal = null) {
     const controller=new AbortController();
     let timer;
     const timeout=new Promise((_, reject)=>{
@@ -13,7 +13,7 @@ async function boundedSearch(fn, timeoutMs) {
             reject(new ApiError("SEARCH_TIMEOUT","AppGallery search timed out; try a specific application name or package name",504));
         },timeoutMs);
     });
-    try { return await Promise.race([fn(controller.signal),timeout]); }
+    try { return await Promise.race([fn(parentSignal?AbortSignal.any([controller.signal,parentSignal]):controller.signal),timeout]); }
     finally { clearTimeout(timer); controller.abort(); }
 }
 
@@ -29,22 +29,34 @@ const json = (body, status, headers = {}) => new Response(JSON.stringify(body), 
 function failure(error, headers) { const known = error instanceof ApiError; return json({ ok: false, store: "appgallery", error: { code: known ? error.code : "INTERNAL_ERROR", message: known ? error.message : "Internal error" } }, known ? error.status : 500, headers); }
 function bad(message) { return new ApiError("INVALID_INPUT", message, 400); }
 function parse(value) { try { return parseInput(value); } catch (error) { throw bad(error.message); } }
-async function exact(client, pkg) {
+async function exact(client, pkg, useObserved=false) {
     // Official package links identify a candidate independently of regional text-search ranking.
     // Always verify package identity using the SAME selected regional client's details endpoint.
-    const linked=await client.lookupPackage(pkg);
     let mismatch=null,searchFailure=null;
     async function confirm(id){
         const detail=await client.details(id);
-        if(detail.app.packageName!==pkg)throw new ApiError("PACKAGE_MISMATCH","AppGallery returned a different package",409);
+        if(detail.app.appId!==id || detail.app.packageName!==pkg)throw new ApiError("PACKAGE_MISMATCH","AppGallery returned a different package",409);
         return detail;
     }
-    if(linked){
+    const known=officialIdHint(pkg);
+    if(known){
+        try{return await confirm(known)}catch(error){
+            if(!["NOT_FOUND","PACKAGE_MISMATCH","INVALID_RESPONSE","UPSTREAM_UNAVAILABLE","UPSTREAM_REJECTED","SESSION_UNAVAILABLE","RESPONSE_TOO_LARGE"].includes(error.code))throw error;
+            if(["NOT_FOUND","PACKAGE_MISMATCH"].includes(error.code))mismatch=error;else searchFailure=error;
+        }
+    }
+    const linked=await client.lookupPackage(pkg);
+    if(linked&&linked!==known){
         try{return await confirm(linked)}
         catch(error){
             if(!["NOT_FOUND","PACKAGE_MISMATCH"].includes(error.code))throw error;
             mismatch=error;
         }
+    }
+    const observed=useObserved?observedIdHint(pkg):null;
+    if(observed&&observed!==known&&observed!==linked){
+        try{return await confirm(observed)}
+        catch(error){if(!["NOT_FOUND","PACKAGE_MISMATCH"].includes(error.code))throw error;mismatch=error;}
     }
     const last=pkg.split(".").at(-1);
     const words=last.replace(/([a-z0-9])([A-Z])/g,"$1 $2").replace(/[_-]+/g," ").trim();
@@ -112,6 +124,46 @@ export function createWorker(defaultClient = null, makeClient = (region, opts = 
         if (!Object.hasOwn(REGION_PROFILES,region)) throw bad("region must be auto, eu, ru, cn or asia");
         return region==="auto"&&defaultClient?defaultClient:makeClient(region,signal?{signal}:{});
     }
+    // Auto lookup of a known Russian listing must not depend solely on the
+    // Worker egress IP. Explicit region selections remain strict: no foreign
+    // APK is silently substituted. Preserve the actual Huawei storefront.
+    async function exactInput(q,region,{preferDelivery=false}={}){
+        const known=q.kind==="package"?officialIdHint(q.value):q.value==="C113469599"?q.value:null;
+        const regions=region==="auto"&&known&&!defaultClient?["ru","eu","auto"]:[region];
+        let first=null,last=null;
+        for(const candidate of regions){
+            try{
+                const client=getClient(candidate);
+                let detail;
+                try { detail=q.kind==="id"?await client.details(q.value):await exact(client,q.value,candidate==="ru"&&!defaultClient); }
+                catch(error){
+                    // EU discovery may supply an ID, never a foreign APK. A missing
+                    // RU package search is not proof that the app is absent.
+                    if(candidate!=="ru"||q.kind!=="package"||!["NOT_FOUND","INVALID_RESPONSE","UPSTREAM_UNAVAILABLE","UPSTREAM_REJECTED","SESSION_UNAVAILABLE","RESPONSE_TOO_LARGE"].includes(error.code))throw error;
+                    try{
+                        const found=await boundedSearch(async signal=>{
+                            const discovery=getClient("eu",signal);
+                            const r=await discovery.search(q.value);
+                            const matches=[...new Set(r.apps.filter(a=>a.packageName===q.value).map(a=>a.appId))];
+                            if(matches.length!==1)throw error;
+                            const confirmed=await client.details(matches[0]);
+                            if(confirmed.app.appId!==matches[0]||confirmed.app.packageName!==q.value||confirmed.storefront!=="RU")throw error;
+                            return confirmed;
+                        },10000);
+                        detail=found;
+                    }catch(discoveryError){if(discoveryError.code==="RATE_LIMITED")throw discoveryError;throw error;}
+                }
+                if(q.kind==="id"&&detail.app.appId!==q.value)throw new ApiError("PACKAGE_MISMATCH","AppGallery returned a different app ID",409);
+                first??=detail;
+                if(!preferDelivery||detail.url&&detail.app.versionName)return detail;
+            }catch(error){
+                if(!["NOT_FOUND","PACKAGE_MISMATCH","INVALID_RESPONSE","UPSTREAM_UNAVAILABLE","UPSTREAM_REJECTED","SESSION_UNAVAILABLE","RESPONSE_TOO_LARGE","DELIVERY_UNAVAILABLE"].includes(error.code))throw error;
+                last=error;
+            }
+        }
+        if(first)return first;
+        throw last||new ApiError("NOT_FOUND","Application not found",404);
+    }
     return { async fetch(request, env = {}) {
         const url = new URL(request.url);
         if (url.pathname !== "/api" && !url.pathname.startsWith("/api/")) return env.ASSETS ? env.ASSETS.fetch(request) : new Response("Not found", { status: 404 });
@@ -124,7 +176,7 @@ export function createWorker(defaultClient = null, makeClient = (region, opts = 
             return json({ ok:true,store:"appgallery",apiVersion:API_VERSION,...payload,...(payload.requestedRegion?{requestedStorefront,storefrontMatches:requestedStorefront?payload.storefront===requestedStorefront:null}:{}) },200,headers);
         };
         try {
-            if (url.pathname === "/api/health") return success({ familyVersion: FAMILY_VERSION, adapter: "hispace-client", configured: true, upstreamChecked: false, capabilities, regions: Object.keys(REGION_PROFILES), regionTransport: "request-scoped-v9", requestedStorefronts: Object.fromEntries(Object.entries(REGION_PROFILES).map(([region,profile])=>[region,profile?.country||null])), browserDownload: true, browserDownloadMode: "cdn-redirect" });
+            if (url.pathname === "/api/health") return success({ familyVersion: FAMILY_VERSION, adapter: "hispace-client", configured: true, upstreamChecked: false, capabilities, regions: Object.keys(REGION_PROFILES), regionTransport: "request-scoped-v9", lookupRevision: "ru-search-v2", requestedStorefronts: Object.fromEntries(Object.entries(REGION_PROFILES).map(([region,profile])=>[region,profile?.country||null])), browserDownload: true, browserDownloadMode: "cdn-redirect" });
             if (!["/api/v1/search", "/api/v1/details", "/api/v1/resolve", "/api/v1/download"].includes(url.pathname)) throw new ApiError("NOT_FOUND", "Unknown endpoint", 404);
             if (env.API_RATE_LIMITER) {
                 const { success: allowed } = await env.API_RATE_LIMITER.limit({ key: request.headers.get("CF-Connecting-IP") || "unknown" });
@@ -134,21 +186,36 @@ export function createWorker(defaultClient = null, makeClient = (region, opts = 
             if (url.pathname === "/api/v1/search") {
                 const q = parse(url.searchParams.get("q"));
                 if (q.kind === "id" || q.kind === "package") {
-                    const client=getClient(requestedRegion);
-                    const detail = q.kind === "id" ? await client.details(q.value) : await exact(client, q.value);
+                    const detail = await exactInput(q,requestedRegion,{preferDelivery:true});
                     return success({ apps: [detail.app], downloadAvailable: Boolean(detail.url && detail.app.versionName), storefront: detail.storefront, requestedRegion, serverRegion: detail.serverRegion ?? null, complete: true });
                 }
+                // Short exact brand names can be absent from Huawei text search.
+                // Use a verified public listing first; if it fails, run real search.
+                const hintedPackage=q.kind==="name"?officialNameHint(q.value):null;
+                if(hintedPackage){
+                    try{
+                        const detail=await exactInput({kind:"package",value:hintedPackage},requestedRegion,{preferDelivery:true});
+                        return success({apps:[detail.app],downloadAvailable:Boolean(detail.url&&detail.app.versionName),storefront:detail.storefront,requestedRegion,serverRegion:detail.serverRegion??null,complete:false,degraded:true});
+                    }catch(error){
+                        if(error.code==="RATE_LIMITED"||error.code==="INVALID_INPUT")throw error;
+                    }
+                }
                 return await boundedSearch(async signal=>{
-                    const client=getClient(requestedRegion,signal);
                     const start=Date.now();
+                    // The first RU search has its own budget. A stalled request
+                    // cannot consume the entire deadline before discovery.
+                    let client;
+                    if(requestedRegion!=="ru"||q.kind==="prefix")client=getClient(requestedRegion,signal);
                     let result,searchError=null, variantsTried=0;
                     try {
                         if(q.kind==="prefix")result=await client.search(q.value);
                         else if(requestedRegion==="ru") {
+                            result=await boundedSearch(async stageSignal=>{
+                                client=getClient("ru",stageSignal);
                             let direct=null;
                             try { direct=await client.search(q.value); }
                             catch(error) {
-                                if(error.code==="RATE_LIMITED"||error.code==="SEARCH_TIMEOUT")throw error;
+                                if(error.code==="RATE_LIMITED"||signal.aborted)throw error;
                                 searchError=error;
                             }
                             let candidates=[...(direct?.apps||[])];
@@ -166,23 +233,25 @@ export function createWorker(defaultClient = null, makeClient = (region, opts = 
                                         candidates.push(...extra.apps);
                                     candidates=[...new Map(candidates.map(app=>[app.appId,app])).values()];
                                 } catch(error) {
-                                    if(error.code==="RATE_LIMITED"||error.code==="SEARCH_TIMEOUT")throw error;
+                                    if(error.code==="RATE_LIMITED"||signal.aborted)throw error;
                                     searchError??=error;
                                 }
                             }
                             if(!direct)throw searchError;
                             candidates=[...new Map(candidates.map(app=>[app.appId,app])).values()];
                             const apps=rankRelevant(candidates,q.value);
-                            result={...direct,apps,upstreamCount:candidates.length,
+                            return {...direct,apps,upstreamCount:candidates.length,
                                 filteredCount:candidates.length-apps.length,degraded:Boolean(searchError)};
+
+                            },Math.min(7000,Math.max(20,timeoutMs-20)),signal);
                         } else result=await searchRelevant(client,q.value,pkg=>exact(client,pkg));
                     }catch(error){
-                        if(error.code==="RATE_LIMITED"||error.code==="SEARCH_TIMEOUT")throw error;
+                        if(error.code==="RATE_LIMITED"||signal.aborted)throw error;
                         searchError=error;
                     }
                     if(requestedRegion==="ru" && q.kind==="name" && (!result || !result.apps.length) && !signal.aborted) {
                         try {
-                            const rescued=await verifiedRuCandidates(client,makeClient("eu",{signal}),q.value);
+                            const rescued=await verifiedRuCandidates(getClient("ru",signal),getClient("eu",signal),q.value);
                             if(rescued.apps.length)result=rescued;
                         }catch(error){
                             if(error.code==="RATE_LIMITED"||error.code==="SEARCH_TIMEOUT")throw error;
@@ -190,6 +259,8 @@ export function createWorker(defaultClient = null, makeClient = (region, opts = 
                         }
                     }
                     if(!result)throw searchError||new ApiError("NOT_FOUND","No matching AppGallery applications found",404);
+                    // Do not turn a failed search into a misleading empty catalog.
+                    if(!result.apps.length&&(searchError||result.degraded))throw searchError||new ApiError("UPSTREAM_UNAVAILABLE","RU catalog search incomplete; use an AppGallery link or retry",502);
                     const apps = q.kind === "prefix" ? result.apps.filter(a => a.packageName?.startsWith(q.value)) : result.apps;
                     console.info(JSON.stringify({event:"appgallery_search_complete",region:requestedRegion,
                         script:/[А-Яа-яЁё]/u.test(q.value)?"cyrillic":"other",
@@ -197,10 +268,9 @@ export function createWorker(defaultClient = null, makeClient = (region, opts = 
                     return success({ apps, storefront: result.storefront, requestedRegion, serverRegion: result.serverRegion ?? null, complete: false, upstreamCount: result.upstreamCount??result.apps.length, filteredCount: result.filteredCount??result.apps.length-apps.length, ...(result.discoveryRegion?{discoveryRegion:result.discoveryRegion,verifiedRegion:result.verifiedRegion}:{}), ...(result.fallbackRegion?{fallbackRegion:result.fallbackRegion,fallbackReason:result.fallbackReason}:{}), degraded:Boolean(result.degraded) });
                 },timeoutMs);
             }
-            const client=getClient(requestedRegion);
             const id = url.searchParams.get("id"), pkg = url.searchParams.get("package");
             if ((!id && !pkg) || (id && !APP_ID_RE.test(id)) || (pkg && !PACKAGE_RE.test(pkg))) throw bad("Specify valid id (C...) or package");
-            const detail = id ? await client.details(id) : await exact(client, pkg);
+            const detail = await exactInput(id?{kind:"id",value:id}:{kind:"package",value:pkg},requestedRegion,{preferDelivery:true});
             if (pkg && detail.app.packageName !== pkg) throw new ApiError("PACKAGE_MISMATCH", "AppGallery returned a different package", 409);
             if (url.pathname.endsWith("/details")) return success({ app: detail.app, storefront: detail.storefront, requestedRegion, serverRegion: detail.serverRegion ?? null, downloadAvailable: Boolean(detail.url && detail.app.versionName) });
             if (!detail.url || !detail.app.versionName) throw new ApiError("DELIVERY_UNAVAILABLE", "No original APK with confirmed version in current storefront", 422);

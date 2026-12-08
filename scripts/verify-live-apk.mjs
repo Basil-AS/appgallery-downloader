@@ -14,7 +14,8 @@ const buildTools=process.env.ANDROID_BUILD_TOOLS;
 if(!buildTools) throw new Error("Set ANDROID_BUILD_TOOLS to the Android SDK build-tools directory (aapt and apksigner).");
 const tmp=await mkdtemp(join(tmpdir(),"appgallery-apk-"));
 try {
-    const data=await apiRequest(api,"/api/v1/resolve",{package:pkg});
+    const data=await apiRequest(api,"/api/v1/resolve",{package:pkg,region:process.env.APPGALLERY_REGION||"auto"});
+    if(process.env.APPGALLERY_REGION==="ru")assert.equal(data.storefront,"RU","Russian storefront must be confirmed");
     assert.equal(data.app.packageName,pkg);
     assert.equal(data.delivery.format,"apk");
     assert.equal(data.delivery.files.length,1);
