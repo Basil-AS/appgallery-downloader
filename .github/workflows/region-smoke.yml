@@ -30,7 +30,7 @@ jobs:
         if: github.event_name != 'pull_request'
         run: |
           for i in $(seq 1 36); do
-            if curl -fsS https://appgallery-downloader.basil-as.workers.dev/api/health | grep -q '"regionTransport":"request-scoped-v9"'; then
+            if curl -fsS https://appgallery-downloader.basil-as.workers.dev/api/health | grep -q '"lookupRevision":"ru-search-v3"'; then
               node scripts/live-smoke.mjs --by-name
               exit $?
             fi
