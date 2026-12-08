@@ -22,6 +22,8 @@ const hints = Object.freeze({
 // Verify the returned C-ID AND package against Huawei before using it.
 const officialIds=Object.freeze({"ru.oneme.app":"C113469599"});
 export const officialIdHint=pkg=>Object.hasOwn(officialIds,pkg)?officialIds[pkg]:null;
+const observedIds=Object.freeze({"com.vkontakte.android":"C101104117","ru.yandex.yandexmaps":"C101236689","ru.yandex.searchplugin":"C100506321","org.telegram.messenger":"C101184875","ru.dublgis.dgismobile":"C100888583","com.huawei.health":"C10414141","com.huawei.smarthome":"C10406921"});
+export const observedIdHint=pkg=>Object.hasOwn(observedIds,pkg)?observedIds[pkg]:null;
 export const officialNameHint=query=>/^(?:макс|max)$/iu.test(String(query).normalize("NFKC").trim())?"ru.oneme.app":null;
 export const packageHints = pkg => Object.hasOwn(hints,pkg)?hints[pkg]:[];
 function primaryPackage(query){

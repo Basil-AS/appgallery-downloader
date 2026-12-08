@@ -43,3 +43,15 @@ test("CLI handles C-ID and hash link, and reports original API error",async()=>{
  assert.deepEqual(parseInput(link),{kind:"id",value:id});
  assert.deepEqual(parseInput("https://appgallery.huawei.com/app/detail?id="+pkg),{kind:"package",value:pkg});
 });
+
+test("RU text-search stall does not prevent EU candidate discovery and RU verification",async()=>{
+ const query="Example";
+ const candidate={appId:"C42",packageName:"org.example.app",name:"Example"};
+ const verified={...candidate,versionName:"1.0"};
+ const worker=createWorker(null,(region,opts)=>({
+   search:async()=>region==="eu"?{apps:[candidate],storefront:"DE",serverRegion:"eu"}:new Promise((resolve,reject)=>opts.signal.addEventListener("abort",()=>reject(new ApiError("SEARCH_TIMEOUT","stalled",504)),{once:true})),
+   details:async()=>({app:verified,storefront:"RU",serverRegion:"ru",url:detail.url})
+ }),{textSearchTimeoutMs:150});
+ const r=await request(worker,"/api/v1/search?region=ru&q="+query);
+ assert.equal(r.status,200);const d=await r.json();assert.equal(d.storefront,"RU");assert.equal(d.apps[0].appId,"C42");assert.equal(d.verifiedRegion,"ru");
+});

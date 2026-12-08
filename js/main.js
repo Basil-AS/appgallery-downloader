@@ -1,5 +1,5 @@
-import { api } from "../api-patch.js?v=20261205-1";
-import { setup } from "./actions.js?v=20261205-1";
+import { api } from "../api-patch.js?v=20261208-2";
+import { setup } from "./actions.js?v=20261208-2";
 import { parseInput } from "./common.js?v=20261208-1";
 const $ = selector => document.querySelector(selector);
 const region=$("#appgalleryRegion");
