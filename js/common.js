@@ -15,8 +15,8 @@ export function parseInput(input) {
         const path = url.hash.startsWith("#/") ? url.hash.slice(1).split("?")[0] : url.pathname;
         const id = path.match(/^\/(?:app|appdl|outGoingApp|marketshare\/app)\/(C\d{1,20})\/?$/i)?.[1];
         if (id) return { kind: "id", value: id.toUpperCase() };
-        const pkg = url.searchParams.get("pkgName");
-        if (path === "/appDetail" && PACKAGE_RE.test(pkg ?? "")) return { kind: "package", value: pkg };
+        const pkg = path==="/app/detail"?url.searchParams.get("id"):url.searchParams.get("pkgName");
+        if (["/appDetail","/app/detail"].includes(path) && PACKAGE_RE.test(pkg ?? "")) return { kind: "package", value: pkg };
         throw new Error("В ссылке нет идентификатора приложения");
     }
     return { kind: "name", value };

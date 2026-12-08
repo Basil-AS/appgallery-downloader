@@ -7,6 +7,7 @@ const words=value=>plain(value).match(/[\p{L}\p{N}]+/gu)||[];
 // Search hints are not catalog entries: every result must come from Huawei
 // and exact lookups confirm its package on the requested server.
 const hints = Object.freeze({
+    "ru.oneme.app":["МАКС","MAX"],
     "com.vkontakte.android":["ВКонтакте","VK"],
     "ru.yandex.yandexmaps":["Яндекс Карты","Yandex Maps"],
     "ru.yandex.searchplugin":["Яндекс Старт","Yandex Start","Яндекс"],
@@ -17,6 +18,11 @@ const hints = Object.freeze({
     "com.huawei.smarthome":["AI Life","智慧生活"],
     "com.huawei.health":["Huawei Health","运动健康"]
 });
+// A public publisher/store link is a discovery hint, not a catalog record.
+// Verify the returned C-ID AND package against Huawei before using it.
+const officialIds=Object.freeze({"ru.oneme.app":"C113469599"});
+export const officialIdHint=pkg=>Object.hasOwn(officialIds,pkg)?officialIds[pkg]:null;
+export const officialNameHint=query=>/^(?:макс|max)$/iu.test(String(query).normalize("NFKC").trim())?"ru.oneme.app":null;
 export const packageHints = pkg => Object.hasOwn(hints,pkg)?hints[pkg]:[];
 function primaryPackage(query){
     const key=words(query).join(" ");
