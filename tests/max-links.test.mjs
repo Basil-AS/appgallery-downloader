@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {createWorker} from "../worker/site-worker.js";
-import {ApiError} from "../worker/appgallery.js";
+import {ApiError,createClient} from "../worker/appgallery.js";
 import {createAdapter} from "../scripts/batch-core.mjs";
 import {parseInput} from "../js/common.js";
 const id="C113469599",pkg="ru.oneme.app",link="https://appgallery.huawei.com/#/app/"+id;
@@ -67,4 +67,18 @@ test("exact search and resolve return 504 before a stalled upstream exceeds the 
   assert.equal(r.status,504);assert.ok(Date.now()-before<1000);
   assert.equal(r.headers.get("X-AppGallery-Revision"),"ru-search-v3");
  }
+});
+
+test("Huawei body that stalls after HTTP 200 is aborted even if stream cancellation hangs",async()=>{
+ const ctrl=new AbortController();
+ const client=createClient(async()=>new Response(new ReadableStream({
+   start(c){c.enqueue(new TextEncoder().encode('{"rtnCode":'));},
+   cancel(){return new Promise(()=>{});}
+ }),{status:200}),{region:"ru",signal:ctrl.signal});
+ const timer=setTimeout(()=>ctrl.abort(new Error("deadline")),30);
+ try{
+  const start=Date.now();
+  await assert.rejects(client.details("C113469599"),{code:"SEARCH_TIMEOUT"});
+  assert.ok(Date.now()-start<1000);
+ }finally{clearTimeout(timer);}
 });
