@@ -65,7 +65,7 @@ test("exact search and resolve return 504 before a stalled upstream exceeds the 
  for(const path of ["/api/v1/search?region=ru&q=C113469599","/api/v1/search?region=ru&q=ru.oneme.app","/api/v1/details?region=ru&id=C113469599","/api/v1/resolve?region=ru&id=C113469599"]){
   const before=Date.now(),r=await request(worker,path);
   assert.equal(r.status,504);assert.ok(Date.now()-before<1000);
-  assert.equal(r.headers.get("X-AppGallery-Revision"),"ru-search-v3");
+  assert.equal(r.headers.get("X-AppGallery-Revision"),"ru-search-v4");
  }
 });
 

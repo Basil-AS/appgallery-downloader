@@ -7,7 +7,7 @@ const expected={ru:"RU",eu:"DE",asia:"SG",cn:"CN"}[region];
 if(api!=="direct"){
  let deployed=false;
  for(let i=0;i<30;i++){
-  try{if((await apiRequest(api,"/api/health")).lookupRevision==="ru-search-v3"){deployed=true;break}}catch{}
+  try{if((await apiRequest(api,"/api/health")).lookupRevision==="ru-search-v4"){deployed=true;break}}catch{}
   await new Promise(resolve=>setTimeout(resolve,3000));
  }
  assert.ok(deployed,"New Worker must be published");
@@ -22,6 +22,7 @@ const tests=[
  ["2ГИС",a=>/^ru\.dublgis\.dgismobile(?:\.|$)/.test(a.packageName||"")],
  ["AI Life",a=>a.packageName==="com.huawei.smarthome"]
 ];
+if(region==="ru")tests.push(["Яндекс Погода",a=>a.packageName==="ru.yandex.weatherplugin"],["Yandex Weather",a=>a.packageName==="ru.yandex.weatherplugin"]);
 let failed=0,results=[];
 function record(row){console.log(JSON.stringify({api:api==="direct"?"direct":"production",region,...row}));results.push(row)}
 for(const [q,match]of tests){
@@ -37,18 +38,23 @@ for(const [q,match]of tests){
    if(region==="ru"||q==="AI Life"){assert.ok(hit,"Expected real application missing")}
  }catch(e){failed++;record({kind:"search-error",q,error:e.message})}
 }
-for(const pkg of ["com.vkontakte.android","ru.yandex.yandexmaps","ru.yandex.searchplugin","org.telegram.messenger","ru.dublgis.dgismobile","com.huawei.health"]){
+for(const pkg of ["com.vkontakte.android","ru.yandex.yandexmaps","ru.yandex.searchplugin","org.telegram.messenger","ru.dublgis.dgismobile","com.huawei.health",...(region==="ru"?["ru.yandex.weatherplugin"]:[])]){
  let found=false;
  try{
   const d=await apiRequest(api,"/api/v1/search",{q:pkg,region});
   assert.equal(d.storefront,expected);assert.equal(d.storefrontMatches,true);assert.equal(d.apps.length,1);assert.equal(d.apps[0].packageName,pkg);found=true;
+  if(pkg==="ru.yandex.weatherplugin"){
+   const hits=results.filter(row=>row.kind==="search"&&["Яндекс Погода","Yandex Weather"].includes(row.q));
+   assert.equal(hits.length,2);assert.ok(hits.every(row=>row.appId===d.apps[0].appId),"Name and package must resolve to the same listing");
+   const detail=await apiRequest(api,"/api/v1/details",{package:pkg,region});assert.equal(detail.app.appId,d.apps[0].appId);assert.equal(detail.app.packageName,pkg);assert.equal(detail.storefront,expected);
+  }
   const r=await apiRequest(api,"/api/v1/resolve",{package:pkg,region});
   assert.equal(r.storefront,expected);assert.equal(r.app.packageName,pkg);assert.equal(r.app.appId,d.apps[0].appId);
   assert.ok(await zipPrefix(await fetchApk(r.delivery.files[0].url,"bytes=0-3")));
   record({kind:"exact",packageName:pkg,zone:r.storefront,appId:r.app.appId,version:r.app.versionName,bytes:r.app.size,apkPrefix:true});
  }catch(e){
   record({kind:"exact-error",packageName:pkg,error:e.message});
-  if(found||pkg==="com.huawei.health"||(region==="ru"&&["com.vkontakte.android","ru.yandex.yandexmaps"].includes(pkg))||!/^NOT_FOUND:|^DELIVERY_UNAVAILABLE:/.test(e.message))failed++;
+  if(found||pkg==="com.huawei.health"||(region==="ru"&&["com.vkontakte.android","ru.yandex.yandexmaps","ru.yandex.weatherplugin"].includes(pkg))||!/^NOT_FOUND:|^DELIVERY_UNAVAILABLE:/.test(e.message))failed++;
  }
 }
 if(region==="ru"){

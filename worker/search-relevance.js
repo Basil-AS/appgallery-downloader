@@ -10,6 +10,7 @@ const hints = Object.freeze({
     "ru.oneme.app":["МАКС","MAX"],
     "com.vkontakte.android":["ВКонтакте","VK"],
     "ru.yandex.yandexmaps":["Яндекс Карты","Yandex Maps"],
+    "ru.yandex.weatherplugin":["Яндекс Погода","Yandex Weather"],
     "ru.yandex.searchplugin":["Яндекс Старт","Yandex Start","Яндекс"],
     "com.yandex.browser":["Яндекс Браузер","Yandex Browser"],
     "com.yandex.searchapp":["Яндекс с Алисой","Yandex with Alice"],
@@ -22,10 +23,26 @@ const hints = Object.freeze({
 // Verify the returned C-ID AND package against Huawei before using it.
 const officialIds=Object.freeze({"ru.oneme.app":"C113469599"});
 export const officialIdHint=pkg=>Object.hasOwn(officialIds,pkg)?officialIds[pkg]:null;
-const observedIds=Object.freeze({"com.vkontakte.android":"C101104117","ru.yandex.yandexmaps":"C101236689","ru.yandex.searchplugin":"C100506321","org.telegram.messenger":"C101184875","ru.dublgis.dgismobile":"C100888583","com.huawei.health":"C10414141","com.huawei.smarthome":"C10406921"});
+const observedIds=Object.freeze({"com.vkontakte.android":"C101104117","ru.yandex.yandexmaps":"C101236689","ru.yandex.weatherplugin":"C101219645","ru.yandex.searchplugin":"C100506321","org.telegram.messenger":"C101184875","ru.dublgis.dgismobile":"C100888583","com.huawei.health":"C10414141","com.huawei.smarthome":"C10406921"});
 export const observedIdHint=pkg=>Object.hasOwn(observedIds,pkg)?observedIds[pkg]:null;
 export const officialNameHint=query=>/^(?:макс|max)$/iu.test(String(query).normalize("NFKC").trim())?"ru.oneme.app":null;
 export const packageHints = pkg => Object.hasOwn(hints,pkg)?hints[pkg]:[];
+// A package is an identity, not necessarily an indexed catalog keyword.
+// Generate bounded human-readable discovery queries; never accept an
+// application unless the exact package and C-ID are subsequently verified.
+export function packageQueries(pkg){
+    const parts=pkg.split(".");
+    const human=value=>value.replace(/([a-z0-9])([A-Z])/g,"$1 $2").replace(/[_-]+/g," ").trim();
+    const token=human(parts.at(-1));
+    const stem=token.replace(/(?:\s*)(?:plugin|application|client|mobile|service)$/i,"").trim();
+    const ignored=new Set(["com","org","net","ru","io","dev","app","apps","android","mobile","client","plugin"]);
+    const brand=parts.slice(0,-1).reverse().find(p=>p.length>=2&&!ignored.has(p.toLowerCase()));
+    const usable=value=>value.length>=3&&!ignored.has(value.toLowerCase());
+    const variants=[];
+    if(brand&&usable(stem||token))variants.push(human(brand)+" "+(stem||token));
+    if(stem!==token&&usable(stem))variants.push(stem);
+    return [...new Set([pkg,...(token.length>=3?[token]:[]),...packageHints(pkg),...variants])].slice(0,6);
+}
 function primaryPackage(query){
     const key=words(query).join(" ");
     for(const [pkg,names] of Object.entries(hints)){
