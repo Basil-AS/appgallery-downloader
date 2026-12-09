@@ -1,6 +1,7 @@
-import { api } from "../api-patch.js?v=20261208-3";
+import {emptyMarkup,loadingMarkup,errorMarkup} from "./family-components.js?v=2.1.0";
+import { api } from "../api-patch.js?v=20261209-3";
 import { parseInput } from "./common.js";
-import { renderResults, renderDetails, renderDelivery } from "./render.js?v=20261208-3";
+import { renderResults, renderDetails, renderDelivery } from "./render.js?v=20261209-3";
 export function setup(dom) {
     let controller, sequence = 0;
     const region = () => dom.region?.value || "auto";
@@ -33,7 +34,7 @@ export function setup(dom) {
         } catch (error) { if (current(task)) dom.details.textContent = error.message; }
     }
     async function search() {
-        const task = begin(); dom.details.hidden = true; dom.delivery.replaceChildren(); dom.results.replaceChildren(); dom.status.textContent = "Поиск…";
+        const task = begin(); dom.details.hidden = true; dom.delivery.replaceChildren(); dom.results.innerHTML=loadingMarkup(); dom.status.textContent = "Поиск…";
         try {
             const selectedRegion = region();
             const query = parseInput(dom.input.value); const data = await api.search(query.value, task.signal, selectedRegion);
@@ -45,7 +46,7 @@ export function setup(dom) {
             const resolvedRegion=data.fallbackRegion||(selectedRegion==="auto"&&data.serverRegion?data.serverRegion:selectedRegion);
             renderResults(dom.results, data.apps, app => select(app, resolvedRegion));
             if (data.apps.length === 1 && (["id", "package"].includes(query.kind)||typeof data.downloadAvailable==="boolean")) await select(data.apps[0], resolvedRegion, typeof data.downloadAvailable==="boolean"?{...data,app:data.apps[0]}:null);
-        } catch (error) { if (current(task)) { dom.status.textContent = error.message; if(dom.regionInfo) dom.regionInfo.textContent = "Не удалось получить каталог выбранного сервера."; } }
+        } catch (error) { if (current(task)) { dom.status.textContent = error.message; dom.results.innerHTML=errorMarkup("Не удалось выполнить поиск",error.message,false); if(dom.regionInfo) dom.regionInfo.textContent = "Не удалось получить каталог выбранного сервера."; } }
     }
     dom.region?.addEventListener("change", () => {
         begin();
@@ -56,6 +57,6 @@ export function setup(dom) {
     });
     dom.input.addEventListener("input",()=>{begin();dom.details.hidden=true;dom.delivery.replaceChildren();dom.results.replaceChildren();dom.status.textContent=dom.input.value.trim()?"Нажмите «Найти» или Enter.":"";});
     dom.form.addEventListener("submit", event => { event.preventDefault(); void search(); });
-    dom.clear.addEventListener("click", () => { begin(); dom.input.value = ""; dom.results.replaceChildren(); const empty = document.createElement("div"); empty.className = "empty-state"; empty.textContent = "Введите название, package name или ссылку AppGallery."; dom.results.append(empty); dom.details.hidden = true; dom.delivery.replaceChildren(); dom.status.textContent = ""; dom.input.focus(); });
+    dom.clear.addEventListener("click", () => { begin(); dom.input.value = ""; dom.results.replaceChildren(); dom.results.innerHTML=emptyMarkup("Введите название приложения","Название, package name, C-ID или ссылка AppGallery."); dom.details.hidden = true; dom.delivery.replaceChildren(); dom.status.textContent = ""; dom.input.focus(); });
     for (const chip of document.querySelectorAll("[data-example]")) chip.addEventListener("click", () => { dom.input.value = chip.dataset.example; void search(); });
 }

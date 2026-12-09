@@ -62,9 +62,9 @@ resolve возвращает delivery.files[].url с оригинальным Hu
 Прямой режим не требует Worker, Wrangler или npm-зависимостей:
 
 ```sh
-node scripts/appgallery-download.mjs search 'AI Life' --direct
-node scripts/appgallery-download.mjs resolve com.huawei.smarthome --direct
-node scripts/appgallery-download.mjs download com.huawei.smarthome --direct --output ./apk
+node scripts/appgallery-download_appgallery.mjs search 'AI Life' --direct
+node scripts/appgallery-download_appgallery.mjs resolve com.huawei.smarthome --direct
+node scripts/appgallery-download_appgallery.mjs download com.huawei.smarthome --direct --output ./apk
 PACKAGE=com.huawei.smarthome npm run smoke:direct
 ```
 
@@ -95,18 +95,18 @@ MIT. Не связан с Huawei. Протокол внутреннего кли
 
 ## Downloader Family 2.0 — API и пакетная загрузка
 
-В веб-интерфейсе нажмите **API и скрипты**. Вкладка API содержит реальные маршруты этого магазина, примеры curl и ограничения протокола. Вкладка «Пакетная загрузка» даёт самостоятельный файл [download.mjs](https://basil-as.github.io/appgallery-downloader/download.mjs) с общим CLI для всех трёх магазинов.
+В веб-интерфейсе нажмите **API и скрипты**. Вкладка API содержит реальные маршруты этого магазина, примеры curl и ограничения протокола. Вкладка «Пакетная загрузка» даёт самостоятельный файл [download_appgallery.mjs](https://basil-as.github.io/appgallery-downloader/download_appgallery.mjs) с общим CLI для всех трёх магазинов.
 
 Требуется только Node.js 22+ (Windows, macOS, Linux). `zip`, `unzip`, Git Bash, WSL и npm-пакеты не нужны. APK проверяются потоково (ZIP/ZIP64, CRC32 и AndroidManifest.xml); APKS собирается средствами Node.js без изменения APK. Файл Google Play включает собственный проверенный браузерный протокол проекта, а не обращается к произвольному стороннему прокси.
 
 ```bash
-node download.mjs com.huawei.smarthome
-node download.mjs --file packages.txt
-node download.mjs --failed
-node download.mjs search "example"
-node download.mjs details com.huawei.smarthome
-node download.mjs resolve com.huawei.smarthome
-node download.mjs --help
+node download_appgallery.mjs com.huawei.smarthome
+node download_appgallery.mjs --file packages.txt
+node download_appgallery.mjs --failed
+node download_appgallery.mjs search "example"
+node download_appgallery.mjs details com.huawei.smarthome
+node download_appgallery.mjs resolve com.huawei.smarthome
+node download_appgallery.mjs --help
 ```
 
 Список: по одному package name на строку или через пробел, запятую, точку с запятой; комментарии начинаются с `#`. По умолчанию готовые файлы сохраняются в текущий рабочий каталог: `<package>-<version>-<versionCode>-<store>[-profile].apk` или `.apks`. `--output DIR` меняет каталог. Split APK упаковываются в один APKS без изменения исходных байтов; отдельные части и служебные файлы после успеха удаляются. Обязательные OBB сохраняются отдельно. `--keep-files` оставляет отдельные APK и `delivery.json` в каталоге `.parts` для анализа. `failed-<store>.txt` остаётся только при ошибках или прерывании. При наличии подтверждённых upstream-хешей готовый файл можно переиспользовать; иначе он скачивается заново. Старые каталоги не удаляются автоматически. Команда `resolve` возвращает временные ссылки: не публикуйте их.
@@ -119,11 +119,11 @@ node download.mjs --help
 API `search`, `details`, `resolve` принимает `region=auto|eu|ru|cn|asia`. Это выбор регионального сервера HiSpace, а не гарантированная смена страны HUAWEI ID. Ответ содержит `requestedRegion`, `serverRegion` и фактический `storefront`, возвращённый Huawei. Сессии и кэши сопоставления пакетов разделены по выбранным серверам. Реальный тест из US: CN вернул `CN`, RU и EU вернули `US`, несмотря на явные параметры страны. [Лог исследования](https://github.com/Basil-AS/appgallery-downloader/actions/runs/46987416339).
 
 ```bash
-node scripts/appgallery-download.mjs search 'AI Life' --region cn --direct
-node scripts/appgallery-download.mjs resolve com.huawei.smarthome --region ru
+node scripts/appgallery-download_appgallery.mjs search 'AI Life' --region cn --direct
+node scripts/appgallery-download_appgallery.mjs resolve com.huawei.smarthome --region ru
 ```
 
-Для общего standalone CLI: `node download.mjs com.huawei.smarthome --region cn`. Допустимы `auto`, `eu`, `ru`, `cn`, `asia`. В `delivery.json` сохраняются запрошенный сервер, фактический сервер и storefront. При повторном запуске с `--failed` указывайте тот же `--region`.
+Для общего standalone CLI: `node download_appgallery.mjs com.huawei.smarthome --region cn`. Допустимы `auto`, `eu`, `ru`, `cn`, `asia`. В `delivery.json` сохраняются запрошенный сервер, фактический сервер и storefront. При повторном запуске с `--failed` указывайте тот же `--region`.
 
 Browser download: `/api/v1/download?id=C...&package=...&version=...&versionCode=...&region=...` resolves the same original APK, validates the initial Huawei HTTPS APK URL and redirects the browser directly to the CDN (no binary proxy or Worker bandwidth bottleneck). No arbitrary URL proxy. Regional requests use independent anonymous sessions; `storefront` is still the actual Huawei response.
 
@@ -133,3 +133,6 @@ Exact package lookup first resolves the official Huawei package link, verifies t
 The earlier regional host selection did not determine the catalog country. [Live diagnosis](https://github.com/Basil-AS/appgallery-downloader/actions/runs/47137779671) reproduced unrelated results and confirmed that the anonymous RU device profile with MCC 250/MNC 01 returns the Russian service zone and the original VK package. Explicit profiles now request RU, DE and SG using MCC/MNC in both handshake and operations; CN keeps its existing China profile. `requestedStorefront`, `storefrontMatches` and the upstream `storefront` distinguish the requested and actual countries. Text search retains only relevant title/package candidates, with an alternate spelling fallback when no relevant match is found. It never substitutes another country or adds hard-coded app IDs. Availability remains controlled by Huawei.
 
 Exact search may use a bounded list of localized name hints if package lookup fails. Results are still live Huawei cards with verified package identity, not stored APKs or hard-coded app IDs. Short brand queries can add the confirmed primary app when related search hits alone omit it.
+
+
+Старый `download.mjs` сохранён как идентичный совместимый алиас.
