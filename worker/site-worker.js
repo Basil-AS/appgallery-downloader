@@ -1,6 +1,6 @@
 import { parseInput, APP_ID_RE, PACKAGE_RE, FAMILY_VERSION } from "../js/common.js";
 import { ApiError, createClient, REGION_PROFILES, isTrustedApkUrl } from "./appgallery.js";
-import { searchRelevant, packageHints, rankRelevant, ruSupplementalQueries, officialIdHint, officialNameHint, observedIdHint } from "./search-relevance.js";
+import { searchRelevant, packageQueries, rankRelevant, ruSupplementalQueries, officialIdHint, officialNameHint, observedIdHint } from "./search-relevance.js";
 const DEFAULT_ORIGINS = ["https://basil-as.github.io", "http://localhost:8000", "http://localhost:8080", "http://127.0.0.1:8000", "http://127.0.0.1:8080"];
 const API_VERSION = "1";
 const DEFAULT_SEARCH_BUDGET_MS = 18000;
@@ -59,9 +59,7 @@ async function exact(client, pkg, useObserved=false) {
         try{return await confirm(observed)}
         catch(error){if(!["NOT_FOUND","PACKAGE_MISMATCH"].includes(error.code))throw error;mismatch=error;}
     }
-    const last=pkg.split(".").at(-1);
-    const words=last.replace(/([a-z0-9])([A-Z])/g,"$1 $2").replace(/[_-]+/g," ").trim();
-    const queries=[...new Set([pkg,...(words.length>=3&&words!==pkg?[words]:[]),...packageHints(pkg)])];
+    const queries=packageQueries(pkg);
     for(const query of queries){
         let result;
         try{result=await client.search(query);}
@@ -145,12 +143,17 @@ export function createWorker(defaultClient = null, makeClient = (region, opts = 
                     try{
                         const found=await boundedSearch(async signal=>{
                             const discovery=getClient("eu",signal);
-                            const r=await discovery.search(q.value);
-                            const matches=[...new Set(r.apps.filter(a=>a.packageName===q.value).map(a=>a.appId))];
-                            if(matches.length!==1)throw error;
-                            const confirmed=await client.details(matches[0]);
-                            if(confirmed.app.appId!==matches[0]||confirmed.app.packageName!==q.value||confirmed.storefront!=="RU")throw error;
-                            return confirmed;
+                            for(const query of packageQueries(q.value)){
+                                if(signal.aborted)throw error;
+                                const r=await discovery.search(query);
+                                const matches=[...new Set(r.apps.filter(a=>a.packageName===q.value).map(a=>a.appId))];
+                                if(matches.length>1)throw new ApiError("AMBIGUOUS","Multiple AppGallery IDs match package",409);
+                                if(!matches.length)continue;
+                                const confirmed=await client.details(matches[0]);
+                                if(confirmed.app.appId!==matches[0]||confirmed.app.packageName!==q.value||confirmed.storefront!=="RU")throw error;
+                                return confirmed;
+                            }
+                            throw error;
                         },10000,signal);
                         detail=found;
                     }catch(discoveryError){if(discoveryError.code==="RATE_LIMITED")throw discoveryError;throw error;}
@@ -171,7 +174,7 @@ export function createWorker(defaultClient = null, makeClient = (region, opts = 
         const url = new URL(request.url);
         if (url.pathname !== "/api" && !url.pathname.startsWith("/api/")) return env.ASSETS ? env.ASSETS.fetch(request) : new Response("Not found", { status: 404 });
         const headers = cors(request, env);
-        if(headers){headers["X-AppGallery-Revision"]="ru-search-v3";headers["Access-Control-Expose-Headers"]="CF-Ray, CF-Placement, X-AppGallery-Revision";}
+        if(headers){headers["X-AppGallery-Revision"]="ru-search-v4";headers["Access-Control-Expose-Headers"]="CF-Ray, CF-Placement, X-AppGallery-Revision";}
         if (headers === null) return failure(new ApiError("ORIGIN_DENIED", "Origin not allowed", 403), { Vary: "Origin" });
         if (request.method === "OPTIONS") return new Response(null, { status: 204, headers });
         if (request.method !== "GET") return failure(new ApiError("METHOD_NOT_ALLOWED", "Use GET", 405), { ...headers, Allow: "GET, OPTIONS" });
@@ -180,7 +183,7 @@ export function createWorker(defaultClient = null, makeClient = (region, opts = 
             return json({ ok:true,store:"appgallery",apiVersion:API_VERSION,...payload,...(payload.requestedRegion?{requestedStorefront,storefrontMatches:requestedStorefront?payload.storefront===requestedStorefront:null}:{}) },200,headers);
         };
         try {
-            if (url.pathname === "/api/health") return success({ familyVersion: FAMILY_VERSION, adapter: "hispace-client", configured: true, upstreamChecked: false, capabilities, regions: Object.keys(REGION_PROFILES), regionTransport: "request-scoped-v9", lookupRevision: "ru-search-v3", requestedStorefronts: Object.fromEntries(Object.entries(REGION_PROFILES).map(([region,profile])=>[region,profile?.country||null])), browserDownload: true, browserDownloadMode: "cdn-redirect" });
+            if (url.pathname === "/api/health") return success({ familyVersion: FAMILY_VERSION, adapter: "hispace-client", configured: true, upstreamChecked: false, capabilities, regions: Object.keys(REGION_PROFILES), regionTransport: "request-scoped-v9", lookupRevision: "ru-search-v4", requestedStorefronts: Object.fromEntries(Object.entries(REGION_PROFILES).map(([region,profile])=>[region,profile?.country||null])), browserDownload: true, browserDownloadMode: "cdn-redirect" });
             if (!["/api/v1/search", "/api/v1/details", "/api/v1/resolve", "/api/v1/download"].includes(url.pathname)) throw new ApiError("NOT_FOUND", "Unknown endpoint", 404);
             if (env.API_RATE_LIMITER) {
                 const { success: allowed } = await env.API_RATE_LIMITER.limit({ key: request.headers.get("CF-Connecting-IP") || "unknown" });
