@@ -28,8 +28,28 @@ export function renderDelivery(container,result){
     const row=el("div",null,"family-delivery-file"),left=el("span");
     left.append(el("strong",finalName),el("span"," · "+formatBytes(f.size),"muted"));
     row.append(left);
-    const a=href("Скачать APK",browserDownloadUrl(result),"button primary");
-    if(a){a.removeAttribute("target");a.download=finalName;row.append(a);}
+    const btn=el("button","Скачать APK","button primary");btn.type="button";
+    btn.addEventListener("click",async()=>{
+      btn.disabled=true;
+      const directUrl=safeUrl(f.url);
+      if(directUrl&&(!f.size||Number(f.size)<=512*1024*1024)){
+        try{
+          const resp=await fetch(directUrl,{credentials:"omit",cache:"no-store",referrerPolicy:"no-referrer",signal:AbortSignal.timeout(600000)});
+          if(resp.ok){
+            const blob=await resp.blob();
+            const hrefUrl=URL.createObjectURL(blob),a=document.createElement("a");
+            a.href=hrefUrl;a.download=finalName;document.body.append(a);a.click();a.remove();
+            setTimeout(()=>URL.revokeObjectURL(hrefUrl),60000);
+            btn.disabled=false;
+            return;
+          }
+        }catch{}
+      }
+      btn.disabled=false;
+      const a=href("Скачать APK",browserDownloadUrl(result),"button primary");
+      if(a){a.removeAttribute("target");a.download=finalName;document.body.append(a);a.click();a.remove();}
+    });
+    row.append(btn);
     container.append(row);
   }
   const rawDetails=el("details",null,"family-disclosure family-raw-menu");
