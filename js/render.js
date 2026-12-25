@@ -1,6 +1,7 @@
 import {cardMarkup as sharedCard,emptyMarkup,safeHttps} from "./family-components.js?v=2.1.0";
 import { browserDownloadUrl } from "../api-patch.js?v=20261209-3";
 import { formatBytes, canonicalDownloadName } from "./family.js";
+import { readStreamWithProgress, triggerBlobDownload, createProgressWidget } from "./family-apks.js";
 const el=(tag,txt,cls)=>{const e=document.createElement(tag);if(txt!=null)e.textContent=txt;if(cls)e.className=cls;return e};
 const safeUrl=safeHttps;
 function icon(app){const url=safeUrl(app.iconUrl||app.icon);if(!url)return el("div","APK","app-icon app-icon-placeholder");const i=el("img",null,"app-icon");i.src=url;i.alt="";i.loading="lazy";i.referrerPolicy="no-referrer";i.addEventListener("error",()=>i.replaceWith(el("div","APK","app-icon app-icon-placeholder")));return i}
@@ -24,6 +25,7 @@ export function renderDelivery(container,result){
   const regionTag=result.requestedRegion&&result.requestedRegion!=="auto"?result.requestedRegion:(result.serverRegion||"");
   const finalName=canonicalDownloadName({packageName:result.app.packageName,versionName:result.app.versionName,versionCode:result.app.versionCode,store:"appgallery",region:regionTag,ext:"apk"});
   container.append(el("p","Версия: "+(result.app?.versionName||"—")+" · Регион: "+(result.storefront||"—")+" · Файл: "+finalName,"muted"));
+  const widget=createProgressWidget(container);
   for(const f of d.files){
     const row=el("div",null,"family-delivery-file"),left=el("span");
     left.append(el("strong",finalName),el("span"," · "+formatBytes(f.size),"muted"));
@@ -33,17 +35,15 @@ export function renderDelivery(container,result){
       btn.disabled=true;
       const directUrl=safeUrl(f.url);
       if(directUrl&&(!f.size||Number(f.size)<=512*1024*1024)){
+        widget.start(`Загрузка APK напрямую с CDN Huawei…`);
         try{
           const resp=await fetch(directUrl,{credentials:"omit",cache:"no-store",referrerPolicy:"no-referrer",signal:AbortSignal.timeout(600000)});
-          if(resp.ok){
-            const blob=await resp.blob();
-            const hrefUrl=URL.createObjectURL(blob),a=document.createElement("a");
-            a.href=hrefUrl;a.download=finalName;document.body.append(a);a.click();a.remove();
-            setTimeout(()=>URL.revokeObjectURL(hrefUrl),60000);
-            btn.disabled=false;
-            return;
-          }
-        }catch{}
+          const blob=await readStreamWithProgress(resp,{expectedSize:Number(f.size||0),onProgress:(loaded,total)=>widget.update({label:`Загрузка APK: ${finalName}`,loaded,total,detail:"Прямой CDN"})});
+          triggerBlobDownload(blob,finalName);
+          widget.done("APK загружен напрямую в браузере",finalName);
+          btn.disabled=false;
+          return;
+        }catch{widget.hide();}
       }
       btn.disabled=false;
       const a=href("Скачать APK",browserDownloadUrl(result),"button primary");
