@@ -93,26 +93,40 @@ MIT. Не связан с Huawei. Протокол внутреннего кли
 - Regional availability and package search depend on Huawei; this does not establish support for all storefronts or all apps.
 
 
-## Downloader Family 2.0 — API и пакетная загрузка
+## Downloader Family 2.2 — API, отказоустойчивость и пакетная загрузка
 
-В веб-интерфейсе нажмите **API и скрипты**. Вкладка API содержит реальные маршруты этого магазина, примеры curl и ограничения протокола. Вкладка «Пакетная загрузка» даёт самостоятельный файл [download_appgallery.mjs](https://basil-as.github.io/appgallery-downloader/download_appgallery.mjs) с общим CLI для всех трёх магазинов.
+В веб-интерфейсе нажмите **API и скрипты**:
+- **API** — актуальные маршруты магазина (`/api/health`, `/api/v1/search`, `/api/v1/details`, `/api/v1/resolve`, `/api/v1/download`), примеры `curl` и ограничения протокола.
+- **Пакетная загрузка** — автономный скрипт [download_appgallery.mjs](https://basil-as.github.io/appgallery-downloader/download_appgallery.mjs) (`download.mjs` сохранён как совместимый алиас).
+- **Транспорт и резерв** — выбор режима отказоустойчивости (`auto`, `worker`, `fallback`, `direct`), добавление резервных Cloudflare Worker-зеркал (также через `?worker=https://mirror.example.workers.dev`), живая диагностика узлов и сброс адаптивного Circuit Breaker (`15s → 30s → 60s`).
 
-Требуется только Node.js 22+ (Windows, macOS, Linux). `zip`, `unzip`, Git Bash, WSL и npm-пакеты не нужны. APK проверяются потоково (ZIP/ZIP64, CRC32 и AndroidManifest.xml); APKS собирается средствами Node.js без изменения APK. Файл Google Play включает собственный проверенный браузерный протокол проекта, а не обращается к произвольному стороннему прокси.
+В карточке выдачи главная кнопка сразу сохраняет финальный файл с каноническим именем `<package>-<versionName>-<versionCode>-appgallery[-<region>].apk`, а в раскрываемом меню **«Сырые ссылки и данные магазина»** доступны прямая CDN-ссылка, страница AppGallery, CLI-команда и JSON-метаданные.
+
+Требуется только Node.js 22+ (Windows, macOS, Linux). `zip`, `unzip`, Git Bash, WSL и npm-пакеты не нужны. APK проверяются потоково (ZIP/ZIP64, CRC32 и AndroidManifest.xml); APKS собирается средствами Node.js без изменения исходных байтов.
 
 ```bash
 node download_appgallery.mjs com.huawei.smarthome
 node download_appgallery.mjs --file packages.txt
 node download_appgallery.mjs --failed
-node download_appgallery.mjs search "example"
+node download_appgallery.mjs search "AI Life" --region cn
 node download_appgallery.mjs details com.huawei.smarthome
 node download_appgallery.mjs resolve com.huawei.smarthome
+node download_appgallery.mjs health
+node download_appgallery.mjs com.huawei.smarthome --transport auto --fallback-worker https://mirror.example.workers.dev
 node download_appgallery.mjs --help
 ```
 
-Список: по одному package name на строку или через пробел, запятую, точку с запятой; комментарии начинаются с `#`. По умолчанию готовые файлы сохраняются в текущий рабочий каталог: `<package>-<version>-<versionCode>-<store>[-profile].apk` или `.apks`. `--output DIR` меняет каталог. Split APK упаковываются в один APKS без изменения исходных байтов; отдельные части и служебные файлы после успеха удаляются. Обязательные OBB сохраняются отдельно. `--keep-files` оставляет отдельные APK и `delivery.json` в каталоге `.parts` для анализа. `failed-<store>.txt` остаётся только при ошибках или прерывании. При наличии подтверждённых upstream-хешей готовый файл можно переиспользовать; иначе он скачивается заново. Старые каталоги не удаляются автоматически. Команда `resolve` возвращает временные ссылки: не публикуйте их.
+| Параметр CLI | Назначение |
+| --- | --- |
+| `--transport MODE` | `auto` (direct-first + failover), `direct` (без Worker), `worker` (только Worker + зеркала), `fallback` (зеркала первыми) |
+| `--worker URL` | Переопределить основной Worker origin (HTTPS или `localhost`) |
+| `--fallback-worker URL` | Резервные Worker-зеркала (повторяемый или через запятую; также переменная `APK_FAMILY_FALLBACK_WORKERS`) |
+| `--region SERVER` | Региональный сервер Huawei: `auto`, `eu`, `ru`, `cn`, `asia` |
+| `--output, -o DIR` | Каталог сохранения (по умолчанию текущий) |
+| `--keep-files` | Сохранить отдельные APK и `delivery.json` в каталоге `.parts` |
+| `health` | Диагностика доступности и задержки основного и резервных узлов в JSON |
 
-
-Сборка standalone CLI: `node scripts/build-cli.mjs`, контроль актуальности: `node scripts/build-cli.mjs --check`. Общая оболочка и ядро CLI синхронизируются побайтово через `npm run check:family -- --remote`. Browser and CLI regression проверяет desktop/mobile, UI, скачивание скрипта, реальный API и APK. Полную загрузку можно запустить вручную с параметром full.
+Сборка standalone CLI: `node scripts/build-cli.mjs`, контроль актуальности: `node scripts/build-cli.mjs --check`. Общие модули (`js/family.js`, `js/family-transport.js`, `js/family-ui.js`, `css/family.css`, `scripts/batch-core.mjs` и тесты) синхронизируются побайтово через `npm run check:family -- --remote`.
 
 ## Региональные серверы Huawei
 
