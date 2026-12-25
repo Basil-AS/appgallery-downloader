@@ -183,7 +183,7 @@ export function createWorker(defaultClient = null, makeClient = (region, opts = 
             return json({ ok:true,store:"appgallery",apiVersion:API_VERSION,...payload,...(payload.requestedRegion?{requestedStorefront,storefrontMatches:requestedStorefront?payload.storefront===requestedStorefront:null}:{}) },200,headers);
         };
         try {
-            if (url.pathname === "/api/health") return success({ familyVersion: FAMILY_VERSION, adapter: "hispace-client", configured: true, upstreamChecked: false, capabilities, regions: Object.keys(REGION_PROFILES), regionTransport: "request-scoped-v9", lookupRevision: "ru-search-v4", requestedStorefronts: Object.fromEntries(Object.entries(REGION_PROFILES).map(([region,profile])=>[region,profile?.country||null])), browserDownload: true, browserDownloadMode: "cdn-redirect" });
+            if (url.pathname === "/api/health") return success({ familyVersion: FAMILY_VERSION, resilienceVersion: "2.2.0", adapter: "hispace-client", configured: true, upstreamChecked: false, capabilities, regions: Object.keys(REGION_PROFILES), regionTransport: "request-scoped-v9", lookupRevision: "ru-search-v4", requestedStorefronts: Object.fromEntries(Object.entries(REGION_PROFILES).map(([region,profile])=>[region,profile?.country||null])), browserDownload: true, browserDownloadMode: "cdn-redirect" });
             if (!["/api/v1/search", "/api/v1/details", "/api/v1/resolve", "/api/v1/download"].includes(url.pathname)) throw new ApiError("NOT_FOUND", "Unknown endpoint", 404);
             if (env.API_RATE_LIMITER) {
                 const { success: allowed } = await env.API_RATE_LIMITER.limit({ key: request.headers.get("CF-Connecting-IP") || "unknown" });
@@ -255,6 +255,21 @@ export function createWorker(defaultClient = null, makeClient = (region, opts = 
                     }catch(error){
                         if(error.code==="RATE_LIMITED"||signal.aborted)throw error;
                         searchError=error;
+                    }
+                    if(requestedRegion==="auto" && !defaultClient && (!result || !result.apps.length) && searchError && !signal.aborted && (timeoutMs - (Date.now() - start)) > 2500) {
+                        for(const fallbackRegion of ["eu", "asia"]) {
+                            if(signal.aborted || (timeoutMs - (Date.now() - start)) <= 1500) break;
+                            try {
+                                const fbClient = getClient(fallbackRegion, signal);
+                                const fbResult = q.kind === "prefix" ? await fbClient.search(q.value) : await searchRelevant(fbClient, q.value, pkg => exact(fbClient, pkg));
+                                if(fbResult?.apps?.length) {
+                                    result = { ...fbResult, fallbackRegion, fallbackReason: searchError.code || "auto-upstream-failed", degraded: true };
+                                    break;
+                                }
+                            } catch(fbError) {
+                                if(fbError.code === "RATE_LIMITED" || fbError.code === "SEARCH_TIMEOUT") throw fbError;
+                            }
+                        }
                     }
                     if(requestedRegion==="ru" && q.kind==="name" && (!result || !result.apps.length) && !signal.aborted) {
                         try {
