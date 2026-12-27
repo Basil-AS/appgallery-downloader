@@ -1,5 +1,5 @@
-import {cardMarkup as sharedCard,emptyMarkup,safeHttps} from "./family-components.js?v=2.4.1";
-import { browserDownloadUrl } from "../api-patch.js?v=2.4.1";
+import {cardMarkup as sharedCard,emptyMarkup,safeHttps} from "./family-components.js?v=2.5.0";
+import { browserDownloadUrl } from "../api-patch.js?v=2.5.0";
 import { formatBytes, canonicalDownloadName } from "./family.js";
 const el=(tag,txt,cls)=>{const e=document.createElement(tag);if(txt!=null)e.textContent=txt;if(cls)e.className=cls;return e};
 const safeUrl=safeHttps;
@@ -17,7 +17,7 @@ export function renderResults(container,apps,select){
     const pkg=apps[index].packageName||apps[index].appId;card.querySelector(".package-copy").replaceWith(copy(pkg));
   });
 }
-export function renderDetails(container,app){container.replaceChildren();const h=el("div",null,"family-app-header"),t=el("div");t.append(el("h2",app.name||app.packageName),copy(app.packageName||app.appId));h.append(icon(app),t);container.append(h);const dl=el("dl",null,"family-details-grid");for(const [k,v] of [["ID",app.appId],["Разработчик",app.developer],["Версия",app.versionName],["Version code",app.versionCode],["Размер",formatBytes(app.size)],["Android API",app.minSdk],["Обновлено",app.releaseDate]]){dl.append(el("dt",k),el("dd",v??"—"))}container.append(dl);if(app.description){const d=el("details",null,"delivery-contents");d.append(el("summary","Описание"),el("p",app.description,"family-app-description"));container.append(d)}const a=href("AppGallery ↗","https://appgallery.huawei.com/app/"+encodeURIComponent(app.appId),"button ghost");if(a)container.append(a)}
+export function renderDetails(container,app){container.replaceChildren();const h=el("div",null,"family-app-header"),t=el("div");t.append(el("h2",app.name||app.packageName),copy(app.packageName||app.appId));h.append(icon(app),t);container.append(h);const dl=el("dl",null,"family-app-meta");for(const [k,v] of [["ID",app.appId],["Разработчик",app.developer],["Версия",app.versionName],["Version code",app.versionCode],["Размер",formatBytes(app.size)],["Android API",app.minSdk],["Обновлено",app.releaseDate]]){const cell=el("div");cell.append(el("dt",k),el("dd",v??"—"));dl.append(cell)}container.append(dl);if(app.description){const d=el("details",null,"delivery-contents");d.append(el("summary","Описание"),el("p",app.description,"family-app-description"));container.append(d)}const acts=el("div",null,"family-app-actions");const a=href("AppGallery ↗","https://appgallery.huawei.com/app/"+encodeURIComponent(app.appId),"button ghost");if(a)acts.append(a);container.append(acts)}
 export function renderDelivery(container,result){
   container.replaceChildren(el("h2","Файлы"));
   const d=result.delivery;

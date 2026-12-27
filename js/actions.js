@@ -1,7 +1,7 @@
-import {emptyMarkup,loadingMarkup,errorMarkup} from "./family-components.js?v=2.4.1";
-import { api } from "../api-patch.js?v=2.4.1";
+import {emptyMarkup,loadingMarkup,errorMarkup} from "./family-components.js?v=2.5.0";
+import { api } from "../api-patch.js?v=2.5.0";
 import { parseInput } from "./common.js";
-import { renderResults, renderDetails, renderDelivery } from "./render.js?v=2.4.1";
+import { renderResults, renderDetails, renderDelivery } from "./render.js?v=2.5.0";
 export function setup(dom) {
     let controller, sequence = 0;
     const region = () => dom.region?.value || "auto";
@@ -23,7 +23,9 @@ export function setup(dom) {
             updateRegion(data);
             renderDetails(dom.details, data.app);
             const button = document.createElement("button"); button.type = "button"; button.className = "button primary"; button.textContent = "Получить APK"; button.disabled = !data.downloadAvailable;
-            const controls = document.createElement("div"); controls.className = "family-app-buttons"; controls.append(button); dom.details.append(controls);
+            const actionsRow = dom.details.querySelector(".family-app-actions");
+            if (actionsRow) actionsRow.prepend(button);
+            else { const controls = document.createElement("div"); controls.className = "family-app-actions"; controls.append(button); dom.details.append(controls); }
             if (!data.downloadAvailable) dom.delivery.textContent = "APK с подтверждённой версией недоступен в текущем storefront.";
             button.addEventListener("click", async () => {
                 const resolve = begin(); button.disabled = true; dom.delivery.textContent = "Получение ссылки…";
