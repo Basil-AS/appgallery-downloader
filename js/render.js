@@ -1,5 +1,5 @@
-import {cardMarkup as sharedCard,emptyMarkup,safeHttps} from "./family-components.js?v=2.4.0";
-import { browserDownloadUrl } from "../api-patch.js?v=2.4.0";
+import {cardMarkup as sharedCard,emptyMarkup,safeHttps} from "./family-components.js?v=2.4.1";
+import { browserDownloadUrl } from "../api-patch.js?v=2.4.1";
 import { formatBytes, canonicalDownloadName } from "./family.js";
 const el=(tag,txt,cls)=>{const e=document.createElement(tag);if(txt!=null)e.textContent=txt;if(cls)e.className=cls;return e};
 const safeUrl=safeHttps;
