@@ -1,6 +1,12 @@
 # AppGallery APK Downloader
 
-Неофициальный открытый инструмент для поиска Android-приложений Huawei AppGallery и получения временных оригинальных ссылок на APK. Версия 0.1.0-alpha.1. Реальный поиск по названию и точному package name, карточка и первые байты APK проверены в GitHub Actions для AI Life (storefront US). Не зеркало APK и не AppGallery Connect API.
+[![Release](https://img.shields.io/github/v/release/Basil-AS/appgallery-downloader?style=flat-square)](https://github.com/Basil-AS/appgallery-downloader/releases/latest)
+[![Verify web app](https://github.com/Basil-AS/appgallery-downloader/actions/workflows/verify.yml/badge.svg)](https://github.com/Basil-AS/appgallery-downloader/actions/workflows/verify.yml)
+[![Browser & CLI](https://github.com/Basil-AS/appgallery-downloader/actions/workflows/ui-smoke.yml/badge.svg)](https://github.com/Basil-AS/appgallery-downloader/actions/workflows/ui-smoke.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg?style=flat-square)](./LICENSE)
+[![Node.js 20+](https://img.shields.io/badge/Node.js-20%2B-339933?style=flat-square&logo=node.js&logoColor=white)](./download_appgallery.mjs)
+
+Неофициальный открытый инструмент для поиска Android-приложений **Huawei AppGallery** с выбором региона каталога (`auto`, `ru`, `eu`, `cn`, `asia`) и получения оригинальных APK в браузере и через консольный скрипт. Не зеркало APK и не AppGallery Connect API.
 
 [Веб-интерфейс](https://basil-as.github.io/appgallery-downloader/) · [RuStore Downloader](https://basil-as.github.io/rustore-downloader/) · [Google Play Downloader](https://basil-as.github.io/google-play-downloader/) · [Общий контракт](docs/store-family.md)
 
